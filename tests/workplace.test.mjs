@@ -63,7 +63,7 @@ test('新旧页面布局和主要薪资业务流程', { timeout: 100_000 }, asyn
         nodes.map((el) => {
           const css = getComputedStyle(el)
           return [
-            el.tagName,
+            el.matches('#nav > a, #nav > button') ? 'nav-item' : el.tagName,
             ...[
               'color',
               'backgroundColor',
@@ -89,15 +89,38 @@ test('新旧页面布局和主要薪资业务流程', { timeout: 100_000 }, asyn
     for (const p of [baseline, page])
       await p
         .getByRole('navigation')
-        .getByRole('button', { name: title })
+        .getByRole(p === page ? 'link' : 'button', { name: title })
         .click()
+    await expect(page.locator('h1')).toHaveText(title)
+    if (title === '员工薪资档案') {
+      page.once('dialog', (dialog) => dialog.accept('sample-user'))
+      await page.getByRole('button', { name: '设置 userId' }).click()
+      await expect(
+        page.getByRole('button', { name: 'sample-user' }),
+      ).toBeVisible()
+      continue
+    }
+    if (title === '工资条与签收') {
+      await expect(
+        page.getByRole('button', { name: '推送钉钉通知' }),
+      ).toBeEnabled()
+      continue
+    }
     assert.equal(
       (await page.locator('#app').innerText()).replace(/\s+/g, ''),
       (await baseline.locator('#app').innerText()).replace(/\s+/g, ''),
     )
   }
+  await expect(page).toHaveURL(url + '/analysis')
+  await page.goBack()
+  await expect(page).toHaveURL(url + '/delivery')
+  await expect(page.locator('h1')).toHaveText('工资条与签收')
+  await page.goForward()
+  await page.reload()
+  await expect(page).toHaveURL(url + '/analysis')
+  await expect(page.locator('h1')).toHaveText('薪酬分析')
   const nav = (title) =>
-    page.getByRole('navigation').getByRole('button', { name: title }).click()
+    page.getByRole('navigation').getByRole('link', { name: title }).click()
   const button = (name) => page.getByRole('button', { name, exact: true })
   const dialog = page.getByRole('dialog')
   const close = () =>
@@ -201,7 +224,8 @@ test('新旧页面布局和主要薪资业务流程', { timeout: 100_000 }, asyn
   await expect(dialog.getByRole('button', { name: '提交签收' })).toBeDisabled()
   await close()
   await page.reload()
-  await expect(page.locator('h1')).toHaveText('薪酬总览')
+  await expect(page).toHaveURL(url + '/delivery')
+  await expect(page.locator('h1')).toHaveText('工资条与签收')
   await expect(page.locator('#month')).toHaveValue('2026-11')
   await button('退出登录').click()
   await expect(page.getByLabel('账号')).toBeVisible()

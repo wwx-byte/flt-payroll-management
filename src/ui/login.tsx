@@ -4,7 +4,7 @@ const styles = stylex.create({
   main: { width: 'min(440px,calc(100% - 32px))', margin: '12vh auto' },
   description: { margin: '10px 0 20px' },
 })
-export function Login({ error }: { error: string }) {
+export function Login({ error, page }: { error: string; page?: string }) {
   return (
     <main {...stylex.props(styles.main)}>
       <section className={c('panel')}>
@@ -20,6 +20,7 @@ export function Login({ error }: { error: string }) {
           </p>
         )}
         <form method="post" action="/login" className={c('form-grid')}>
+          {page && <input type="hidden" name="page" value={page} />}
           <label>
             账号
             <input name="username" required autoComplete="username" autoFocus />

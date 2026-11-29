@@ -27,7 +27,7 @@ function Document() {
   const signedIn = useRouterState({
     select: (state) =>
       state.matches.some(
-        (match) => match.routeId === '/' && match.loaderData === true,
+        (match) => match.routeId === '/{-$page}' && match.loaderData === true,
       ),
   })
   return (

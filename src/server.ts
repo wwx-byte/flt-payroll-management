@@ -6,6 +6,7 @@ import {
 import { authenticated, login, logout } from './server/auth'
 import { handler } from './server/api'
 import { limitedBody } from './server/body'
+import { receipt } from './server/receipt'
 import { database } from './server/store'
 
 const render = createStartHandler(defaultStreamHandler)
@@ -23,6 +24,8 @@ async function dispatch(request: Request, nonce: string) {
   if (request.method === 'POST' && request.headers.get('origin') !== origin) {
     return new Response('请求来源无效。', { status: 403 })
   }
+  const slipId = /^\/receipt\/([a-f0-9-]{36})$/.exec(url.pathname)?.[1]
+  if (slipId) return receipt(request, slipId, nonce)
   if (url.pathname === '/login' && request.method === 'POST') {
     const result = await login(request, protocol === 'https:')
     if (result instanceof Response) return result

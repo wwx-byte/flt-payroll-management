@@ -1,4 +1,4 @@
-import type { Employee } from '../api/contract'
+import { dingUserId, type Employee } from '../api/contract'
 import { Button, Department, Heading, Link, Panel, Table } from './components'
 import { matching, SearchPanel, type SearchProps } from './employee-search'
 import { recentStandard } from './model'
@@ -20,7 +20,7 @@ export function EmployeeDept({ employee }: { employee: Employee }) {
   )
 }
 export function Employees({ search, setSearch }: SearchProps) {
-  const { state, show } = useWorkspace()
+  const { state, show, save, notify } = useWorkspace()
   const rows = matching(state.employees, search),
     terms = Object.values(search).some((s) => s.trim())
   return (
@@ -48,12 +48,56 @@ export function Employees({ search, setSearch }: SearchProps) {
           }
         >
           <Table
-            headers={['工号', '姓名', '部门', '最近薪资', '操作']}
+            headers={[
+              '工号',
+              '姓名',
+              '部门',
+              '钉钉 userId',
+              '最近薪资',
+              '操作',
+            ]}
             empty="没有找到匹配的员工"
             rows={rows.map((e) => [
               e.id,
               e.name,
               <EmployeeDept key="department" employee={e} />,
+              <Link
+                key="ding-user-id"
+                onClick={async () => {
+                  const value = window
+                    .prompt(
+                      '编辑 ' +
+                        e.name +
+                        '（' +
+                        e.id +
+                        '）的钉钉 userId，留空解除绑定。',
+                      e.dingUserId || '',
+                    )
+                    ?.trim()
+                  if (value === undefined || value === (e.dingUserId || ''))
+                    return
+                  if (
+                    value &&
+                    (!dingUserId.safeParse(value).success ||
+                      state.employees.some(
+                        (other) =>
+                          other.id !== e.id && other.dingUserId === value,
+                      ))
+                  ) {
+                    notify('userId 格式无效或已绑定其他员工。')
+                    return
+                  }
+                  const next = structuredClone(state)
+                  const target = next.employees.find(
+                    (other) => other.id === e.id,
+                  )!
+                  if (value) target.dingUserId = value
+                  else delete target.dingUserId
+                  if (await save(next)) notify('钉钉绑定已更新。')
+                }}
+              >
+                {e.dingUserId || '设置 userId'}
+              </Link>,
               recentStandard(e),
               <>
                 <Link onClick={() => show({ kind: 'history', id: e.id })}>

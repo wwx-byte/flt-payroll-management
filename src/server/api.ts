@@ -1,7 +1,8 @@
 import { implement, ORPCError } from '@orpc/server'
 import { OpenAPIHandler } from '@orpc/openapi/fetch'
 import { contract } from '../api/contract'
-import { readState, saveState } from './store'
+import { pushNotice } from './ding-notice'
+import { database, readState, saveState } from './store'
 
 const api = implement(contract)
 const read = api.read.handler(() => readState())
@@ -16,4 +17,19 @@ const save = api.save.handler(({ input }) => {
     })
   }
 })
-export const handler = new OpenAPIHandler({ read, save })
+export const handler = new OpenAPIHandler({
+  read,
+  save,
+  push: api.push.handler(({ input }) => pushNotice(input)),
+  notices: api.notices.handler(({ input }) =>
+    database()
+      .prepare(
+        "SELECT employeeId,CASE WHEN confirmedAt IS NOT NULL THEN 'confirmed' ELSE status END AS status FROM ding_notice WHERE month=? AND version=?",
+      )
+      .all(input.month, input.version)
+      .map((row) => ({
+        employeeId: String(row.employeeId),
+        status: String(row.status),
+      })),
+  ),
+})

@@ -130,3 +130,9 @@ node scripts/sync-payroll.cjs "/path/to/2026年6月工资表.xlsx" "/path/to/202
 ```sh
 uv run --locked scripts/import-payroll-batches.py < data/历史工资批次.json
 ```
+
+## 钉钉工作通知
+
+在部署目录的 `.env` 设置企业内部应用的 `DINGTALK_APP_KEY`、`DINGTALK_APP_SECRET`、`DINGTALK_AGENT_ID`，另设 `DINGTALK_CORP_ID`（点击钉钉开发者后台右上角企业头像，在企业信息卡片复制 CorpId）和 `PAYROLL_PUBLIC_ORIGIN`（员工手机可达的 HTTP 或 HTTPS 源，例如内网联调使用 `http://192.168.3.86:8766`，正式使用建议选择 `https://payroll.example.com`，不含路径或结尾斜杠），在钉钉后台配置相应网页应用可信域名及端内免登。反向代理至少转发 `/receipt/`，保留 Host 并传递实际访问协议。重启服务。服务器需能通过 HTTPS 访问 `api.dingtalk.com` 和 `oapi.dingtalk.com`。
+
+在「员工薪资档案」点击「设置 userId」绑定本企业员工，留空可解除绑定。在「工资条与签收」选择月份，核对当月最新版、员工和钉钉 userId 后手动推送。通知卡片包含月份、版本及「查看并确认」按钮。员工从钉钉打开后可核对本人明细并确认收悉。每位员工每月每版独立记录在 SQLite 的 `ding_notice` 表中。钉钉明确拒绝时可手动重试；未确认时可手动「再次提醒」，复用原确认链接。发送结果不明时应先核对是否已收到；发送中和已确认的记录禁止再次提醒。「已受理」表示平台接单，不代表送达或签收。

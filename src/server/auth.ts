@@ -1,3 +1,4 @@
+import { pages } from '../ui/model'
 import { randomBytes, timingSafeEqual } from 'node:crypto'
 import { database, passwordHash } from './store'
 
@@ -15,11 +16,11 @@ function token(request: Request) {
 export function authenticated(request: Request) {
   return (sessions.get(token(request)) || 0) > Date.now()
 }
-function redirect(cookie: string, secure: boolean) {
+function redirect(cookie: string, secure: boolean, location = '/') {
   return new Response(null, {
     status: 303,
     headers: {
-      Location: '/',
+      Location: location,
       'Set-Cookie':
         'payroll_session=' +
         cookie +
@@ -55,7 +56,12 @@ export async function login(
   for (const [id, end] of sessions) if (end <= now) sessions.delete(id)
   const id = randomBytes(32).toString('base64url')
   sessions.set(id, now + 8 * 3600_000)
-  return redirect(id, secure)
+  const page = fields.get('page')
+  return redirect(
+    id,
+    secure,
+    page && page !== 'home' && Object.hasOwn(pages, page) ? '/' + page : '/',
+  )
 }
 export function logout(request: Request, secure: boolean) {
   sessions.delete(token(request))

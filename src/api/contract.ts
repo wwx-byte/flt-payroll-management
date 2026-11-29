@@ -26,11 +26,17 @@ const standard = z
       Boolean(record.source && month.safeParse(record.date).success)
     )
   })
+export const dingUserId = z
+  .string()
+  .min(1)
+  .max(128)
+  .regex(/^[^,;|\s\p{Cc}]+$/u)
 const employee = z.looseObject({
   id: text,
   name: text,
   dept: text,
   history: z.array(standard),
+  dingUserId: dingUserId.optional(),
 })
 const slip = z
   .looseObject({
@@ -72,6 +78,9 @@ export const payrollState = z
   .refine((state) => {
     const names = new Map(state.employees.map((row) => [row.id, row.name]))
     return (
+      new Set(
+        state.employees.flatMap((e) => (e.dingUserId ? [e.dingUserId] : [])),
+      ).size === state.employees.filter((e) => e.dingUserId).length &&
       names.size === state.employees.length &&
       new Set(state.batches.map((row) => row.month)).size ===
         state.batches.length &&
@@ -97,6 +106,23 @@ const operation = oc.errors({
   SERVICE_UNAVAILABLE: { status: 503 },
 })
 export const contract = {
+  notices: operation
+    .route({ method: 'GET', path: '/notices' })
+    .input(z.object({ month, version: z.coerce.number().int().positive() }))
+    .output(z.array(z.object({ employeeId: text, status: z.string() }))),
+  push: operation
+    .errors({ BAD_REQUEST: { status: 400 }, CONFLICT: { status: 409 } })
+    .route({ method: 'POST', path: '/notices' })
+    .input(
+      z.object({
+        month,
+        version: z.int().positive(),
+        employeeId: text,
+        expectedUserId: dingUserId,
+        reminder: z.boolean().optional(),
+      }),
+    )
+    .output(z.object({ status: z.string() })),
   read: operation.route({ method: 'GET', path: '/state' }).output(snapshot),
   save: operation
     .errors({ CONFLICT: { status: 409 }, BAD_REQUEST: { status: 400 } })

@@ -51,7 +51,8 @@ canvas:focus-visible {
   display: grid;
   gap: 5px;
 }
-.sidebar nav button {
+.sidebar nav a {
+  text-decoration: none;
   border: 0;
   background: none;
   text-align: left;
@@ -60,11 +61,11 @@ canvas:focus-visible {
   padding: 12px 13px;
   font-size: 14px;
 }
-.sidebar nav button:hover {
+.sidebar nav a:hover {
   background: #f2ebe3;
   color: #332b24;
 }
-.sidebar nav button[aria-current='page'] {
+.sidebar nav a[aria-current='page'] {
   background: var(--peach);
   color: var(--accent-dark);
   font-weight: 700;
@@ -280,7 +281,7 @@ dialog::backdrop {
   .brand {
     font-size: 15px;
   }
-  .sidebar nav button {
+  .sidebar nav a {
     font-size: 13px;
   }
   .kpi {
@@ -310,7 +311,7 @@ dialog::backdrop {
     gap: 4px;
     padding: 3px;
   }
-  .sidebar nav button {
+  .sidebar nav a {
     padding: 8px;
     white-space: nowrap;
     font-size: 12px;
@@ -460,7 +461,7 @@ dialog:has(.standard-history [role='region']) {
     grid-template-columns: repeat(3, minmax(0, 1fr));
     overflow: visible;
   }
-  .sidebar nav button {
+  .sidebar nav a {
     text-align: center;
     padding-inline: 4px;
   }

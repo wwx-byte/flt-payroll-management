@@ -1,3 +1,4 @@
+import { Link, useRouter } from '@tanstack/react-router'
 import { useState, useEffect, useRef } from 'react'
 import {
   QueryClient,
@@ -18,7 +19,7 @@ import { Employees } from './employees'
 import { Ledger } from './payroll-ledger'
 import { emptySearch } from './employee-search'
 
-export function Workplace() {
+export function Workplace({ page }: { page: Page }) {
   const [cache] = useState(
     () =>
       new QueryClient({
@@ -34,14 +35,14 @@ export function Workplace() {
   )
   return (
     <QueryClientProvider client={cache}>
-      <PayrollWorkspace />
+      <PayrollWorkspace page={page} />
     </QueryClientProvider>
   )
 }
 
 const snapshotKey = ['payroll', 'state'] as const
 
-function PayrollWorkspace() {
+function PayrollWorkspace({ page }: { page: Page }) {
   const cache = useQueryClient()
   const snapshot = useQuery({
     queryKey: snapshotKey,
@@ -60,8 +61,8 @@ function PayrollWorkspace() {
   const state = snapshot.data?.state
   const failed = snapshot.isError
   const saving = useRef(false)
-  const [page, setPage] = useState<Page>('home'),
-    [selectedMonth, setMonth] = useState<string>(),
+  const router = useRouter()
+  const [selectedMonth, setMonth] = useState<string>(),
     [filter, setFilter] = useState('')
   const [employees, searchEmployees] = useState(emptySearch),
     [slips, searchSlips] = useState(emptySearch)
@@ -96,9 +97,21 @@ function PayrollWorkspace() {
     timer.current = setTimeout(() => setMessage(''), 4600)
   }
   function go(p: Page) {
-    setPage(p)
-    setFilter('')
+    void router.navigate({
+      to: '/{-$page}',
+      params: { page: p === 'home' ? undefined : p },
+    })
   }
+  useEffect(
+    () =>
+      router.subscribe('onBeforeNavigate', ({ pathChanged }) => {
+        if (pathChanged) {
+          setView(null)
+          setFilter('')
+        }
+      }),
+    [router],
+  )
   function show(v: DialogView | null) {
     setError('')
     setView(v)
@@ -172,17 +185,17 @@ function PayrollWorkspace() {
         <nav aria-label="主导航" id="nav">
           {state &&
             (Object.keys(pages) as Page[]).map((k) => (
-              <button
+              <Link
                 key={k}
-                type="button"
+                to="/{-$page}"
+                params={{ page: k === 'home' ? undefined : k }}
                 aria-current={page === k ? 'page' : undefined}
-                onClick={() => go(k)}
               >
                 <span className={c('navicon')} aria-hidden="true">
                   {pages[k][1]}
                 </span>
                 {pages[k][0]}
-              </button>
+              </Link>
             ))}
         </nav>
         <div className={c('profile')}>

@@ -61,6 +61,30 @@ export function database() {
         passwordHash(password, salt),
       )
     }
+    db.exec(
+      'CREATE TABLE IF NOT EXISTS ding_notice (month TEXT, version INTEGER, employeeId TEXT, recipient TEXT NOT NULL, status TEXT NOT NULL, task TEXT, PRIMARY KEY(month,version,employeeId))',
+    )
+    if (
+      !db
+        .prepare('PRAGMA table_info(ding_notice)')
+        .all()
+        .some((c) => c.name === 'receiptId')
+    ) {
+      db.exec(`ALTER TABLE ding_notice ADD COLUMN receiptId TEXT;
+        ALTER TABLE ding_notice ADD COLUMN confirmedAt TEXT;
+        CREATE UNIQUE INDEX ding_notice_receipt ON ding_notice(receiptId);
+        UPDATE ding_notice SET status='legacy' WHERE status='accepted';`)
+    }
+    if (
+      !db
+        .prepare('PRAGMA table_info(ding_notice)')
+        .all()
+        .some((c) => c.name === 'receiptUrl')
+    ) {
+      db.exec(
+        'ALTER TABLE ding_notice ADD COLUMN receiptUrl TEXT; ALTER TABLE ding_notice ADD COLUMN sendingUntil INTEGER NOT NULL DEFAULT 0;',
+      )
+    }
     db.exec('COMMIT')
     connection = db
     return db

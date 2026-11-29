@@ -1,3 +1,5 @@
+import { useQuery, useMutation } from '@tanstack/react-query'
+import { payrollClient } from '../api/client'
 import type { Slip, Version } from '../api/contract'
 import {
   Badge,
@@ -25,7 +27,77 @@ export function SlipTable({
   delivery: boolean
   empty?: string
 }) {
-  const { show, state, month, save, notify } = useWorkspace()
+  const { show, state, month, save, notify, page } = useWorkspace()
+  const notices = useQuery({
+    queryKey: ['ding-notices', month, version?.number],
+    enabled: page === 'delivery' && delivery && !!version,
+    queryFn: () =>
+      payrollClient(location.origin).notices({
+        month,
+        version: version!.number,
+      }),
+  })
+  const push = useMutation({
+    mutationFn: (input: {
+      month: string
+      version: number
+      employeeId: string
+      reminder: boolean
+      expectedUserId: string
+    }) => payrollClient(location.origin).push(input),
+    onSuccess: ({ status }) =>
+      notify(
+        status === 'accepted'
+          ? '钉钉已受理工作通知。'
+          : status === 'failed'
+            ? '钉钉拒绝了请求，请核对配置和收件人后重试。'
+            : '发送结果待核实，请先核对员工是否收到。',
+      ),
+    onError: (error) => notify(error.message),
+    onSettled: () => notices.refetch().then(() => {}),
+  })
+  function sendButton(row: Slip) {
+    const user = state.employees.find((e) => e.id === row.id)?.dingUserId
+    const status = notices.data?.find((n) => n.employeeId === row.id)?.status
+    const reminder = status === 'accepted' || status === 'unknown'
+    const blocked =
+      !user || !notices.isSuccess || push.isPending || status === 'confirmed'
+    return (
+      <button
+        type="button"
+        className={c('link')}
+        disabled={blocked}
+        onClick={() => {
+          if (
+            user &&
+            version &&
+            window.confirm(
+              `向 ${row.name}（${row.id}，钉钉 ${user}）${reminder ? '再次提醒确认' : '推送'} ${month} 第 ${version.number} 版工资条通知？`,
+            )
+          )
+            push.mutate({
+              month,
+              version: version.number,
+              employeeId: row.id,
+              expectedUserId: user,
+              reminder,
+            })
+        }}
+      >
+        {status === 'confirmed'
+          ? '员工已确认'
+          : reminder
+            ? '再次提醒'
+            : !user
+              ? '未绑定 userId'
+              : notices.isError
+                ? '通知状态读取失败'
+                : status === 'failed'
+                  ? '重试推送'
+                  : '推送钉钉通知'}
+      </button>
+    )
+  }
   return (
     <Table
       headers={[
@@ -59,18 +131,21 @@ export function SlipTable({
         money(row.withheld),
         money(row.net),
         <Badge key="status" status={row.status} />,
-        <Link
-          key="detail"
-          onClick={() =>
-            show({
-              kind: 'slip',
-              version: version!,
-              index: version!.slips.indexOf(row),
-            })
-          }
-        >
-          查看工资明细
-        </Link>,
+        <>
+          <Link
+            key="detail"
+            onClick={() =>
+              show({
+                kind: 'slip',
+                version: version!,
+                index: version!.slips.indexOf(row),
+              })
+            }
+          >
+            查看工资明细
+          </Link>
+          {page === 'delivery' && delivery && sendButton(row)}
+        </>,
       ])}
     />
   )
@@ -129,7 +204,7 @@ export function Ledger({
       </Heading>
       {delivery && (
         <p className={c('statusline')}>
-          历史导入保留工资条金额，钉钉推送与员工签收待接入。
+          员工可在钉钉卡片中查看工资明细并确认收悉。
         </p>
       )}
       <Panel
