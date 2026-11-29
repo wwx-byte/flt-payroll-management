@@ -200,6 +200,7 @@ test(
       const sheet = XLSX.utils.aoa_to_sheet([
         ['姓名', '工号', 'USERID'],
         ['测试员工', 'TEST-001', '000123456789012345678'],
+        ['新入职员工', '0002', 'new-hire-user'],
       ])
       XLSX.utils.book_append_sheet(book, sheet, '员工')
       return XLSX.write(book, { type: 'base64', bookType: 'xlsx' })
@@ -221,6 +222,10 @@ test(
     await expect(
       page.getByRole('button', { name: '000123456789012345678' }),
     ).toBeVisible()
+    const newHire = page.getByRole('row').filter({ hasText: 'new-hire-user' })
+    await expect(newHire).toContainText('新入职员工')
+    await expect(newHire).toContainText('0002')
+    await expect(newHire).toContainText('待补充')
     await page
       .getByRole('navigation')
       .getByRole('link', { name: '工资条' })
