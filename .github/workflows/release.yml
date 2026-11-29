@@ -35,6 +35,8 @@ jobs:
         run: |
           pnpm build:sea
           python3 scripts/check-sea.py
+      - name: Verify replacement and rollback on port 8766
+        run: bash tests/update.test.sh
       - uses: astral-sh/setup-uv@v7
         if: matrix.arch == 'amd64'
       - name: Verify application

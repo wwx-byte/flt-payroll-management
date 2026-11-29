@@ -55,6 +55,17 @@ PORT=8765
 
 迁移已有台账时，先停止旧服务并备份，将整个数据目录放在程序旁，再启动。空目录首次访问首页时会生成台账和 `data/initial-login.txt`。升级时停止服务、备份台账，校验新版本并只替换 `payroll`，随后重新启动。
 
+### 通过 scp 更新正在运行的 8766 服务
+
+首次将仓库根目录的 `update.sh` 上传到服务器，与正在运行的 `payroll` 放在同一目录。以后在本机执行（以下以 amd64 为例）：
+
+```sh
+scp payroll-linux-amd64 hrxz@192.168.3.86:/home/hrxz/app/payroll/payroll.new &&
+ssh hrxz@192.168.3.86 'bash /home/hrxz/app/payroll/update.sh'
+```
+
+脚本依赖 Linux 的 Bash、ss 和 flock，以当前用户运行。它核对 8766 的监听进程属于本目录后再停止，保留旧程序为 `payroll.previous`，替换并沿用原监听地址启动新版。新版无法监听时尝试恢复旧程序；日志追加到 `payroll.log`。请在上传前核对 Release 的 SHA256SUMS，并按需备份台账；脚本仅回退程序文件。
+
 ### 自行构建和验证
 
 在目标平台的构建机上使用工程锁定的 Node 和 pnpm，安装依赖后运行：
