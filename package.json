@@ -7,7 +7,7 @@
     "pnpm": ">=12 <13"
   },
   "scripts": {
-    "dev": "vite dev --host 127.0.0.1 --port 8765 --strictPort",
+    "dev": "vite dev --host --port 8765 --strictPort",
     "build": "vite build",
     "build:sea": "pnpm build && node scripts/build-sea.mjs",
     "start": "node scripts/start.mjs",
@@ -19,6 +19,7 @@
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {
+    "@lobehub/ui": "^6.26.1",
     "@orpc/client": "^1.16.5",
     "@orpc/contract": "^1.16.5",
     "@orpc/openapi": "^1.16.5",
@@ -28,6 +29,8 @@
     "@tanstack/react-query": "^5.108.3",
     "@tanstack/react-router": "^1.170.46",
     "@tanstack/react-start": "^1.169.7",
+    "lucide-react": "1.83.0",
+    "motion": "^14.14.0",
     "react": "^19.3.1",
     "react-dom": "^19.3.1",
     "zod": "^4.6.7"

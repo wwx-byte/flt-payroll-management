@@ -98,8 +98,8 @@ def validate_state(state):
                 values = [slip[key] for key in ("gross", "withheld", "net")]
                 if any(type(value) is not int or abs(value) > 2**53-1 for value in values) or abs(values[0]-values[1]-values[2]) > 1:
                     raise ValueError("工资条金额无法核对。")
-                if slip["status"] not in ("draft", "historical"):
-                    raise ValueError("当前版本仅支持历史导入与待发放状态。")
+                if slip["status"] not in ("draft", "historical", "sent", "signed"):
+                    raise ValueError("工资条状态无效。")
                 validate_details(slip["details"])
 
 

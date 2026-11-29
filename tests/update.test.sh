@@ -9,7 +9,7 @@ cleanup() {
 }
 trap cleanup EXIT
 cp payroll payroll.new
-HOST=127.0.0.1 ./update.sh
+./update.sh
 curl -fsS --retry 10 --retry-all-errors --retry-delay 1 http://127.0.0.1:8766/ -o /dev/null
 before=$(cat payroll.pid)
 cp payroll payroll.new

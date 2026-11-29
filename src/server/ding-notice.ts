@@ -132,7 +132,7 @@ export async function pushNotice(input: {
             single_title: '查看并确认',
             single_url: receiptUrl,
             markdown: input.reminder
-              ? `您的 ${month} 第 ${version} 版工资条尚未确认，请核对后确认收悉。`
+              ? `您的 ${month} ${version > 1 ? `第 ${version} 版` : ''}工资条尚未确认，请核对后确认收悉。`
               : `您 ${month.slice(0, 4)} 年 ${Number(month.slice(5))} 月的工资条${version === 1 ? '已生成' : `已更新至第 ${version} 版`}。请核对本期工资明细后确认收悉。`,
           },
         },

@@ -1,5 +1,12 @@
+import {
+  DatePicker,
+  datePickerLocaleZhCN,
+} from '@lobehub/ui/es/DatePicker/index'
+import Select from '@lobehub/ui/es/Select/index'
+import { Button as LobeButton } from '@lobehub/ui/es/Button/index'
+import { Input } from '@lobehub/ui/es/Input/index'
 import { useState, type FormEvent } from 'react'
-import type { Employee, Standard } from '../api/contract'
+import { dingUserId, type Employee, type Standard } from '../api/contract'
 import { useWorkspace } from './context'
 import { Link, Table } from './components'
 import { EmployeeDept } from './employees'
@@ -27,9 +34,6 @@ export function History({ employee }: { employee: Employee }) {
           部门 <EmployeeDept employee={employee} />
         </div>
       </div>
-      {!!details.length && (
-        <p className={c('muted')}>可横向滚动查看全部薪资项。</p>
-      )}
       <Table
         region={details.length ? '薪资记录与分项' : undefined}
         empty="暂无薪资变动记录"
@@ -86,6 +90,7 @@ export function History({ employee }: { employee: Employee }) {
 export function EmployeeForm({ employee }: { employee?: Employee }) {
   const { state, save, show, notify } = useWorkspace(),
     [error, setError] = useState('')
+  const [date, setDate] = useState('')
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const data = new FormData(event.currentTarget),
@@ -111,8 +116,11 @@ export function EmployeeForm({ employee }: { employee?: Employee }) {
       return
     }
     const history = next.employees.find((e) => e.id === employee.id)!.history,
-      date = read('date'),
       type = read('type') as Standard['type']
+    if (!date) {
+      setError('请选择生效日期。')
+      return
+    }
     const amount = PayrollImport.cents(read('amount'))
     if (!Number.isSafeInteger(amount)) {
       setError('请输入有效的月薪金额。')
@@ -141,19 +149,32 @@ export function EmployeeForm({ employee }: { employee?: Employee }) {
           <>
             <label>
               生效类型
-              <select name="type">
-                {['试用期', '转正', '调薪'].map((s) => (
-                  <option key={s}>{s}</option>
-                ))}
-              </select>
+              <Select
+                name="type"
+                aria-label="生效类型"
+                defaultValue="试用期"
+                options={['试用期', '转正', '调薪'].map((value) => ({
+                  value,
+                  label: value,
+                }))}
+              />
             </label>
             <label>
               生效日期
-              <input name="date" type="date" required />
+              <DatePicker
+                locale={datePickerLocaleZhCN}
+                format="YYYY-MM-DD"
+                value={date || null}
+                aria-required="true"
+                onChange={(_, value) => setDate(value ?? '')}
+                getPopupContainer={(node) =>
+                  node.closest<HTMLElement>('[role="dialog"]') ?? document.body
+                }
+              />
             </label>
             <label>
               月薪（元）
-              <input
+              <Input
                 name="amount"
                 type="number"
                 min="0"
@@ -164,22 +185,22 @@ export function EmployeeForm({ employee }: { employee?: Employee }) {
             </label>
             <label>
               备注
-              <input name="note" maxLength={200} />
+              <Input name="note" maxLength={200} />
             </label>
           </>
         ) : (
           <>
             <label>
               工号
-              <input name="id" required maxLength={40} />
+              <Input name="id" required maxLength={40} />
             </label>
             <label>
               姓名
-              <input name="name" required maxLength={60} />
+              <Input name="name" required maxLength={60} />
             </label>
             <label>
               部门
-              <input name="dept" required maxLength={60} />
+              <Input name="dept" required maxLength={60} />
             </label>
           </>
         )}
@@ -187,7 +208,69 @@ export function EmployeeForm({ employee }: { employee?: Employee }) {
       <p id="form-error" className={c('muted')} role="alert">
         {error}
       </p>
-      <button className={c('btn primary')}>保存</button>
+      <LobeButton htmlType="submit" type="primary">
+        保存
+      </LobeButton>
+    </form>
+  )
+}
+
+export function DingUserForm({ employee }: { employee: Employee }) {
+  const { state, save, show, notify } = useWorkspace()
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  return (
+    <form
+      className={c('form-grid')}
+      onSubmit={async (event) => {
+        event.preventDefault()
+        if (busy) return
+        const value = String(
+          new FormData(event.currentTarget).get('dingUserId') ?? '',
+        ).trim()
+        if (value === (employee.dingUserId || '')) {
+          show(null)
+          return
+        }
+        if (
+          value &&
+          (!dingUserId.safeParse(value).success ||
+            state.employees.some(
+              (other) => other.id !== employee.id && other.dingUserId === value,
+            ))
+        ) {
+          setError('userId 格式无效或已绑定其他员工。')
+          return
+        }
+        const next = structuredClone(state)
+        const target = next.employees.find((other) => other.id === employee.id)!
+        if (value) target.dingUserId = value
+        else delete target.dingUserId
+        setBusy(true)
+        if (await save(next)) {
+          show(null)
+          notify('钉钉绑定已更新。')
+        }
+        setBusy(false)
+      }}
+    >
+      <p>
+        {employee.name} · {employee.id}
+      </p>
+      <label>
+        钉钉 userId
+        <Input
+          name="dingUserId"
+          defaultValue={employee.dingUserId || ''}
+          disabled={busy}
+          autoFocus
+        />
+      </label>
+      <p className={c('muted')}>留空解除绑定</p>
+      {error && <p role="alert">{error}</p>}
+      <LobeButton htmlType="submit" type="primary" loading={busy}>
+        保存
+      </LobeButton>
     </form>
   )
 }

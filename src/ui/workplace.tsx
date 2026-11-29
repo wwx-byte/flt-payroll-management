@@ -1,5 +1,8 @@
+import { Modal } from '@lobehub/ui/es/Modal/index'
+import DropdownMenu from '@lobehub/ui/es/DropdownMenu/index'
+import { Wallet, LogOut, ChevronsUpDown, CircleUserRound } from 'lucide-react'
 import { Link, useRouter } from '@tanstack/react-router'
-import { useState, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef, useMemo } from 'react'
 import {
   QueryClient,
   QueryClientProvider,
@@ -46,7 +49,17 @@ function PayrollWorkspace({ page }: { page: Page }) {
   const cache = useQueryClient()
   const snapshot = useQuery({
     queryKey: snapshotKey,
+    refetchInterval: 5000,
+    refetchOnWindowFocus: 'always',
     queryFn: async () => {
+      const cached = cache.getQueryData<{ rev: number; state: PayrollState }>(
+        snapshotKey,
+      )
+      if (
+        cached &&
+        (await payrollClient(location.origin).revision()).rev === cached.rev
+      )
+        return cached
       const [data] = await Promise.all([
         payrollClient(location.origin).read(),
         loadExcel(),
@@ -61,6 +74,8 @@ function PayrollWorkspace({ page }: { page: Page }) {
   const state = snapshot.data?.state
   const failed = snapshot.isError
   const saving = useRef(false)
+  const [confirmLogout, setConfirmLogout] = useState(false)
+  const logoutForm = useRef<HTMLFormElement>(null)
   const router = useRouter()
   const [selectedMonth, setMonth] = useState<string>(),
     [filter, setFilter] = useState('')
@@ -82,6 +97,26 @@ function PayrollWorkspace({ page }: { page: Page }) {
       .sort()
       .at(-1) ??
     '2026-10'
+  const notices = useQuery({
+    queryKey: ['ding-notices', month],
+    enabled: !!state && page === 'delivery',
+    queryFn: () => payrollClient(location.origin).notices({ month }),
+    refetchInterval: 5000,
+    refetchOnWindowFocus: 'always',
+  })
+  const noticeMap = useMemo(
+    () =>
+      new Map(
+        notices.data?.map((n) => [
+          n.month + '/' + n.version + '/' + n.employeeId,
+          n.status,
+        ]),
+      ),
+    [notices.data],
+  )
+  function noticeStatus(month: string, version: number, id: string) {
+    return noticeMap.get(month + '/' + version + '/' + id)
+  }
   useEffect(() => {
     if (
       snapshot.error &&
@@ -124,6 +159,7 @@ function PayrollWorkspace({ page }: { page: Page }) {
         rev: snapshot.data.rev,
         state: next,
       })
+      await cache.cancelQueries({ queryKey: snapshotKey })
       cache.setQueryData(snapshotKey, { rev, state: next })
       setError('')
       return true
@@ -147,7 +183,21 @@ function PayrollWorkspace({ page }: { page: Page }) {
   }
   const content = state ? (
     <WorkspaceContext.Provider
-      value={{ state, month, setMonth, page, go, save, show, notify }}
+      value={{
+        state,
+        month,
+        setMonth,
+        page,
+        go,
+        save,
+        show,
+        notify,
+        noticeStatus,
+        noticesReady: notices.isSuccess,
+        noticesFailed: notices.isError,
+        refreshNotices: () =>
+          Promise.all([notices.refetch(), snapshot.refetch()]),
+      }}
     >
       {page === 'home' ? (
         <Dashboard />
@@ -178,44 +228,69 @@ function PayrollWorkspace({ page }: { page: Page }) {
       <aside className={c('sidebar')}>
         <div className={c('brand')}>
           <span className={c('brandmark')} aria-hidden="true">
-            ▥
+            <Wallet size={20} />
           </span>
           <span>薪酬工作台</span>
         </div>
         <nav aria-label="主导航" id="nav">
           {state &&
-            (Object.keys(pages) as Page[]).map((k) => (
-              <Link
-                key={k}
-                to="/{-$page}"
-                params={{ page: k === 'home' ? undefined : k }}
-                aria-current={page === k ? 'page' : undefined}
-              >
-                <span className={c('navicon')} aria-hidden="true">
-                  {pages[k][1]}
-                </span>
-                {pages[k][0]}
-              </Link>
-            ))}
+            (Object.keys(pages) as Page[]).map((k) => {
+              const [label, Icon] = pages[k]
+              return (
+                <Link
+                  key={k}
+                  to="/{-$page}"
+                  params={{ page: k === 'home' ? undefined : k }}
+                  aria-current={page === k ? 'page' : undefined}
+                >
+                  <span className={c('navicon')} aria-hidden="true">
+                    <Icon size={17} />
+                  </span>
+                  {label}
+                </Link>
+              )
+            })}
         </nav>
-        <div className={c('profile')}>
-          <span className={c('avatar')}>HR</span>
-          <div>
-            <strong>人事管理员</strong>
-          </div>
-        </div>
+        <form
+          className={c('profile')}
+          ref={logoutForm}
+          method="post"
+          action="/logout"
+        >
+          <DropdownMenu
+            placement="topLeft"
+            items={[
+              {
+                key: 'logout',
+                label: '退出登录',
+                icon: LogOut,
+                onClick: () => setConfirmLogout(true),
+              },
+            ]}
+          >
+            <button type="button" className="profile-trigger">
+              <CircleUserRound size={18} aria-hidden="true" />
+              <span className="profile-name">人事管理员</span>
+              <ChevronsUpDown size={14} aria-hidden="true" />
+            </button>
+          </DropdownMenu>
+        </form>
       </aside>
+      <Modal
+        footerVariant="borderless"
+        open={confirmLogout}
+        title="退出登录"
+        okText="确认退出"
+        cancelText="取消"
+        width={360}
+        draggable={false}
+        onCancel={() => setConfirmLogout(false)}
+        onOk={() => logoutForm.current?.requestSubmit()}
+      >
+        确定退出登录？
+      </Modal>
       <main>
-        <header className={c('top')}>
-          <div className="breadcrumb">
-            人力资源 <span aria-hidden="true">/</span>{' '}
-            <strong id="crumb">{state ? pages[page][0] : ''}</strong>
-          </div>
-          <form method="post" action="/logout">
-            <button className={c('btn logout')}>退出登录</button>
-          </form>
-        </header>
-        <div className={c('content')} id="app">
+        <div className={c('content')} id="app" data-page={page}>
           {content}
         </div>
       </main>

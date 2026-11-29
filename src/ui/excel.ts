@@ -46,11 +46,19 @@ function script(url: string) {
     document.head.append(tag)
   })
 }
+let parser: Promise<void> | undefined
+export function loadPayrollParser() {
+  if (typeof PayrollImport !== 'undefined') return Promise.resolve()
+  return (parser ??= script(parserUrl).catch((error) => {
+    parser = undefined
+    throw error
+  }))
+}
 let loading: Promise<void> | undefined
 export function loadExcel() {
   return (loading ??= Promise.all([
     typeof XLSX === 'undefined' && script(workbookUrl),
-    typeof PayrollImport === 'undefined' && script(parserUrl),
+    loadPayrollParser(),
   ])
     .then(() => {})
     .catch((error) => {

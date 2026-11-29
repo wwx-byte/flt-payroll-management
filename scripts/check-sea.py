@@ -21,7 +21,7 @@ with tempfile.TemporaryDirectory() as temp:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     origin = f"http://127.0.0.1:{port}"
-    (deploy / ".env").write_text(f"HOST=127.0.0.1\nPORT={port}\n")
+    (deploy / ".env").write_text(f"HOST=192.0.2.1\nPORT={port}\n")
     for revision in (0, 1):
         server = subprocess.Popen([binary], cwd=temp, env={})
         try:

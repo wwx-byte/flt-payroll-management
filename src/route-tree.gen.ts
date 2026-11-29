@@ -10,11 +10,18 @@
 
 import { Route as rootRouteImport } from './routes/__root'
 import { Route as LoginRouteImport } from './routes/login'
+import { Route as ReceiptPreviewRouteImport } from './routes/receipt-preview'
 import { Route as Char123PageChar125RouteImport } from './routes/{-$page}'
+import { Route as ReceiptSplatRouteImport } from './routes/receipt.$'
 
 const LoginRoute = LoginRouteImport.update({
   id: '/login',
   path: '/login',
+  getParentRoute: () => rootRouteImport,
+} as any)
+const ReceiptPreviewRoute = ReceiptPreviewRouteImport.update({
+  id: '/receipt-preview',
+  path: '/receipt-preview',
   getParentRoute: () => rootRouteImport,
 } as any)
 const Char123PageChar125Route = Char123PageChar125RouteImport.update({
@@ -22,31 +29,44 @@ const Char123PageChar125Route = Char123PageChar125RouteImport.update({
   path: '/{-$page}',
   getParentRoute: () => rootRouteImport,
 } as any)
+const ReceiptSplatRoute = ReceiptSplatRouteImport.update({
+  id: '/receipt/$',
+  path: '/receipt/$',
+  getParentRoute: () => rootRouteImport,
+} as any)
 
 export interface FileRoutesByFullPath {
   '/login': typeof LoginRoute
+  '/receipt-preview': typeof ReceiptPreviewRoute
   '/{-$page}': typeof Char123PageChar125Route
+  '/receipt/$': typeof ReceiptSplatRoute
 }
 export interface FileRoutesByTo {
   '/login': typeof LoginRoute
+  '/receipt-preview': typeof ReceiptPreviewRoute
   '/{-$page}': typeof Char123PageChar125Route
+  '/receipt/$': typeof ReceiptSplatRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/login': typeof LoginRoute
+  '/receipt-preview': typeof ReceiptPreviewRoute
   '/{-$page}': typeof Char123PageChar125Route
+  '/receipt/$': typeof ReceiptSplatRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
-  fullPaths: '/login' | '/{-$page}'
+  fullPaths: '/login' | '/receipt-preview' | '/{-$page}' | '/receipt/$'
   fileRoutesByTo: FileRoutesByTo
-  to: '/login' | '/{-$page}'
-  id: '__root__' | '/login' | '/{-$page}'
+  to: '/login' | '/receipt-preview' | '/{-$page}' | '/receipt/$'
+  id: '__root__' | '/login' | '/receipt-preview' | '/{-$page}' | '/receipt/$'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   LoginRoute: typeof LoginRoute
+  ReceiptPreviewRoute: typeof ReceiptPreviewRoute
   Char123PageChar125Route: typeof Char123PageChar125Route
+  ReceiptSplatRoute: typeof ReceiptSplatRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -58,6 +78,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof LoginRouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/receipt-preview': {
+      id: '/receipt-preview'
+      path: '/receipt-preview'
+      fullPath: '/receipt-preview'
+      preLoaderRoute: typeof ReceiptPreviewRouteImport
+      parentRoute: typeof rootRouteImport
+    }
     '/{-$page}': {
       id: '/{-$page}'
       path: '/{-$page}'
@@ -65,12 +92,21 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof Char123PageChar125RouteImport
       parentRoute: typeof rootRouteImport
     }
+    '/receipt/$': {
+      id: '/receipt/$'
+      path: '/receipt/$'
+      fullPath: '/receipt/$'
+      preLoaderRoute: typeof ReceiptSplatRouteImport
+      parentRoute: typeof rootRouteImport
+    }
   }
 }
 
 const rootRouteChildren: RootRouteChildren = {
   LoginRoute: LoginRoute,
+  ReceiptPreviewRoute: ReceiptPreviewRoute,
   Char123PageChar125Route: Char123PageChar125Route,
+  ReceiptSplatRoute: ReceiptSplatRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

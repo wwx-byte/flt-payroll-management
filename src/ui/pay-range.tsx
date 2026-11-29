@@ -1,7 +1,10 @@
+import Select from '@lobehub/ui/es/Select/index'
+import { Button as LobeButton } from '@lobehub/ui/es/Button/index'
+import { Input } from '@lobehub/ui/es/Input/index'
 import { useState, useRef } from 'react'
 import type { Employee } from '../api/contract'
 import { useWorkspace } from './context'
-import { Badge, Table, Totals } from './components'
+import { MonthPicker, Badge, Table, Totals } from './components'
 import { money, period, periods, shift, revise, sum, statuses } from './model'
 import { download } from './excel'
 import { classes as c } from './styles'
@@ -114,6 +117,7 @@ export function PayRange({ employee }: { employee: Employee }) {
   return (
     <>
       <p className={c('muted')}>
+        <strong className="pay-range-name">{employee.name}</strong> ·{' '}
         {employee.id} / {employee.dept}
       </p>
       <form
@@ -128,55 +132,42 @@ export function PayRange({ employee }: { employee: Employee }) {
       >
         <label>
           统计范围
-          <select
+          <Select
             name="mode"
+            aria-label="统计范围"
             value={mode}
             disabled={!!edit}
-            onChange={(e) => {
-              setMode(e.target.value)
-              if (end && (e.target.value === 'recent' || start))
-                setRange([
-                  e.target.value === 'recent' ? shift(end, -11) : start,
-                  end,
-                ])
+            options={[
+              { value: 'recent', label: '近 12 个月' },
+              { value: 'custom', label: '自选区间' },
+            ]}
+            onChange={(value) => {
+              if (typeof value !== 'string') return
+              setMode(value)
+              if (end && (value === 'recent' || start))
+                setRange([value === 'recent' ? shift(end, -11) : start, end])
             }}
-          >
-            <option value="recent">近 12 个月（含截止月）</option>
-            <option value="custom">自选起止月份</option>
-          </select>
+          />
         </label>
         <label hidden={mode === 'recent'}>
           起始月份
-          <input
-            type="month"
-            min="1999-02"
-            max="2099-12"
-            name="start"
-            required
-            disabled={!!edit || mode === 'recent'}
+          <MonthPicker
             value={start}
-            onChange={(e) => setStart(e.target.value)}
+            onChange={setStart}
+            minYear={1999}
+            disabled={!!edit || mode === 'recent'}
           />
         </label>
         <label>
           {mode === 'recent' ? '截止月份' : '结束月份'}
-          <input
-            type="month"
-            name="end"
-            min="2000-01"
-            max="2099-12"
-            required
-            disabled={!!edit}
-            value={end}
-            onChange={(e) => setEnd(e.target.value)}
-          />
+          <MonthPicker value={end} onChange={setEnd} disabled={!!edit} />
         </label>
-        <button className={c('btn primary')} disabled={!!edit}>
+        <LobeButton htmlType="submit" type="primary" disabled={!!edit}>
           计算
-        </button>
-        <button className={c('btn')} id="export-pay-range" disabled={!!edit}>
+        </LobeButton>
+        <LobeButton htmlType="submit" id="export-pay-range" disabled={!!edit}>
           导出 Excel
-        </button>
+        </LobeButton>
       </form>
       <div ref={output} id="pay-range-result" aria-live="polite">
         {first > last ? (
@@ -197,6 +188,7 @@ export function PayRange({ employee }: { employee: Employee }) {
               </p>
             )}
             <Table
+              scrollable={false}
               headers={['工资所属月', '应发', '应发后扣款', '实发', '工资条']}
               rows={rows.map(({ month: m, slip, version }) => {
                 const editing = edit?.month === m
@@ -206,9 +198,9 @@ export function PayRange({ employee }: { employee: Employee }) {
                     {editing && (
                       <>
                         <div className={c('pay-edit-controls')}>
-                          <button
+                          <LobeButton
                             disabled={busy}
-                            className={c('link')}
+                            type="link"
                             onClick={async () => {
                               if (!valid) {
                                 setMessage('请输入有效金额，最多两位小数。')
@@ -238,14 +230,14 @@ export function PayRange({ employee }: { employee: Employee }) {
                             }}
                           >
                             保存
-                          </button>
-                          <button
+                          </LobeButton>
+                          <LobeButton
                             disabled={busy}
-                            className={c('link')}
+                            type="link"
                             onClick={finish}
                           >
                             取消
-                          </button>
+                          </LobeButton>
                         </div>
                         <p className={c('pay-edit-error')} role="alert">
                           {message}
@@ -257,7 +249,7 @@ export function PayRange({ employee }: { employee: Employee }) {
                     !slip ? (
                       '—'
                     ) : editing ? (
-                      <input
+                      <Input
                         key={k}
                         className={c('pay-edit-amount')}
                         type="number"
@@ -280,10 +272,10 @@ export function PayRange({ employee }: { employee: Employee }) {
                         }}
                       />
                     ) : (
-                      <button
+                      <LobeButton
                         key={k}
                         disabled={!!edit}
-                        className={c('link')}
+                        type="link"
                         data-edit-month={m}
                         data-edit-field={k}
                         aria-label={
@@ -305,7 +297,7 @@ export function PayRange({ employee }: { employee: Employee }) {
                         }
                       >
                         {money(slip[k])}
-                      </button>
+                      </LobeButton>
                     ),
                   ),
                   editing
@@ -318,9 +310,11 @@ export function PayRange({ employee }: { employee: Employee }) {
                   slip ? (
                     <>
                       <Badge status={slip.status} />{' '}
-                      <span className={c('muted')}>
-                        第 {version!.number} 版
-                      </span>
+                      {version && version.number > 1 && (
+                        <span className={c('muted')}>
+                          第 {version.number} 版
+                        </span>
+                      )}
                     </>
                   ) : (
                     <span className={c('muted')}>无记录</span>

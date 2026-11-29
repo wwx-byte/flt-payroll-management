@@ -72,7 +72,6 @@ export async function fixture(t) {
       : spawn(process.execPath, ['scripts/start.mjs'], {
           env: {
             ...process.env,
-            HOST: '127.0.0.1',
             PORT: String(port),
             PAYROLL_DATA_DIR: data,
           },

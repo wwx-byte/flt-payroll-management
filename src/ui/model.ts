@@ -1,3 +1,10 @@
+import {
+  LayoutDashboard,
+  Users,
+  BookOpen,
+  FileCheck,
+  ChartColumn,
+} from 'lucide-react'
 import type {
   PayrollState,
   Slip,
@@ -6,11 +13,11 @@ import type {
   Version,
 } from '../api/contract'
 export const pages = {
-  home: ['薪酬总览', '▦'],
-  employees: ['员工薪资档案', '♙'],
-  ledger: ['月度薪资台账', '▤'],
-  delivery: ['工资条与签收', '✎'],
-  analysis: ['薪酬分析', '▥'],
+  home: ['薪酬总览', LayoutDashboard],
+  employees: ['员工薪资档案', Users],
+  ledger: ['月度薪资台账', BookOpen],
+  delivery: ['工资条', FileCheck],
+  analysis: ['薪酬分析', ChartColumn],
 } as const
 export type Page = keyof typeof pages
 export const statuses = {
@@ -27,6 +34,8 @@ export const money = (value: number) =>
   })
 export const period = (value: string) =>
   value.slice(0, 4) + ' 年 ' + Number(value.slice(5)) + ' 月'
+export const slipTitle = (month: string) =>
+  `${month.slice(0, 4)}年${Number(month.slice(5))}月工资条`
 export const dateTime = (value: string) =>
   new Date(value).toLocaleString('zh-CN', {
     hour12: false,
@@ -97,9 +106,11 @@ export function revise(
       net: slip.net,
     }
   Object.assign(slip, change)
-  if (slip.status !== 'historical') slip.status = 'draft'
-  delete slip.signature
-  delete slip.sentAt
+  for (const row of slips) {
+    if (row.status !== 'historical') row.status = 'draft'
+    delete row.signature
+    delete row.sentAt
+  }
   batch.versions.push({
     number: last.number + 1,
     source: ('dept' in change ? '修改工资条部门' : '修改工资金额') + ' · ' + id,

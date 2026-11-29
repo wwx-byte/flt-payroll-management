@@ -1,3 +1,4 @@
+import { Input } from '@lobehub/ui/es/Input/index'
 import { useRef, type ReactNode } from 'react'
 import { Button } from './components'
 import { classes as c } from './styles'
@@ -19,16 +20,32 @@ export function SearchPanel({
   search,
   setSearch,
   count,
+  action,
+  extraFilter,
+  clearExtraFilter,
   children,
-}: SearchProps & { scope: string; count: string; children: ReactNode }) {
+}: SearchProps & {
+  scope: string
+  count?: string
+  extraFilter?: ReactNode
+  clearExtraFilter?: () => void
+  action?: ReactNode
+  children: ReactNode
+}) {
   const first = useRef<HTMLInputElement>(null)
   return (
     <>
-      <div className={c('employee-search')} role="search" aria-label="员工搜索">
+      <div
+        className={c(
+          action ? 'employee-search employee-toolbar' : 'employee-search',
+        )}
+        role="search"
+        aria-label="员工搜索"
+      >
         {(Object.keys(fields) as (keyof Search)[]).map((k) => (
           <label key={k}>
             {fields[k]}
-            <input
+            <Input
               id={scope + '-search-' + k}
               aria-controls={scope + '-results'}
               ref={k === 'name' ? first : undefined}
@@ -40,20 +57,25 @@ export function SearchPanel({
             />
           </label>
         ))}
+        {extraFilter}
         <Button
-          disabled={!Object.values(search).some(Boolean)}
+          disabled={!clearExtraFilter && !Object.values(search).some(Boolean)}
           onClick={() => {
             setSearch(emptySearch)
+            clearExtraFilter?.()
             first.current?.focus()
           }}
         >
           清空
         </Button>
+        {action}
       </div>
-      <p className={c('muted search-count')} role="status">
-        {count}
-      </p>
       <div id={scope + '-results'}>{children}</div>
+      {count && (
+        <p className={c('muted search-count')} role="status">
+          {count}
+        </p>
+      )}
     </>
   )
 }

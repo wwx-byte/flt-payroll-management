@@ -18,16 +18,32 @@ const save = api.save.handler(({ input }) => {
   }
 })
 export const handler = new OpenAPIHandler({
+  revision: api.revision.handler(() => ({
+    rev: Number(
+      database().prepare('SELECT rev FROM state WHERE id=1').get()!.rev,
+    ),
+  })),
   read,
   save,
   push: api.push.handler(({ input }) => pushNotice(input)),
   notices: api.notices.handler(({ input }) =>
     database()
       .prepare(
-        "SELECT employeeId,CASE WHEN confirmedAt IS NOT NULL THEN 'confirmed' ELSE status END AS status FROM ding_notice WHERE month=? AND version=?",
+        "SELECT month,version,employeeId,CASE WHEN confirmedAt IS NOT NULL THEN 'confirmed' ELSE status END AS status FROM ding_notice" +
+          ('month' in input ? ' WHERE month=?' : '') +
+          ('version' in input && input.version !== undefined
+            ? ' AND version=?'
+            : ''),
       )
-      .all(input.month, input.version)
+      .all(
+        ...('month' in input ? [input.month] : []),
+        ...('version' in input && input.version !== undefined
+          ? [input.version]
+          : []),
+      )
       .map((row) => ({
+        month: String(row.month),
+        version: Number(row.version),
         employeeId: String(row.employeeId),
         status: String(row.status),
       })),

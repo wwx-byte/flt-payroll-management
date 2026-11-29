@@ -65,5 +65,5 @@ export async function login(
 }
 export function logout(request: Request, secure: boolean) {
   sessions.delete(token(request))
-  return redirect('; Max-Age=0', secure)
+  return redirect('; Max-Age=0', secure, '/login')
 }

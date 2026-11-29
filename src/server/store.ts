@@ -85,6 +85,81 @@ export function database() {
         'ALTER TABLE ding_notice ADD COLUMN receiptUrl TEXT; ALTER TABLE ding_notice ADD COLUMN sendingUntil INTEGER NOT NULL DEFAULT 0;',
       )
     }
+    if (
+      !db
+        .prepare('PRAGMA table_info(ding_notice)')
+        .all()
+        .some((c) => c.name === 'signature')
+    ) {
+      db.exec('ALTER TABLE ding_notice ADD COLUMN signature TEXT')
+    }
+    if (
+      !db
+        .prepare(
+          "SELECT 1 FROM sqlite_master WHERE type='trigger' AND name='notice_updates_slip'",
+        )
+        .get()
+    ) {
+      db.exec(`CREATE VIEW payroll_slip_status AS
+        SELECT b.value ->> 'month' AS month, v.value ->> 'number' AS version,
+               s.value ->> 'id' AS employeeId, s.value ->> 'status' AS status,
+               '$.batches[' || b.key || '].versions[' || v.key || '].slips[' || s.key || '].status' AS path
+        FROM state, json_each(state.value, '$.batches') b,
+             json_each(b.value, '$.versions') v, json_each(v.value, '$.slips') s`)
+      // A receipt can arrive before the send result. Never downgrade a signed slip.
+      for (const [name, event] of [
+        ['notice_updates_slip', 'UPDATE OF status, confirmedAt'],
+        ['notice_inserts_slip', 'INSERT'],
+      ]) {
+        db.exec(`CREATE TRIGGER ${name} AFTER ${event} ON ding_notice
+          WHEN NEW.confirmedAt IS NOT NULL OR NEW.status='accepted'
+          BEGIN
+            UPDATE state SET rev=rev+1, value=json_set(value, slip.path,
+              CASE WHEN NEW.confirmedAt IS NOT NULL THEN 'signed' ELSE 'sent' END)
+            FROM payroll_slip_status AS slip
+            WHERE state.id=1 AND slip.month=NEW.month AND slip.version=NEW.version
+              AND slip.employeeId=NEW.employeeId AND slip.status!='signed'
+              AND (NEW.confirmedAt IS NOT NULL OR slip.status!='sent');
+          END`)
+      }
+      // Backfill old notifications with one ledger write, even for large imports.
+      const existing = db
+        .prepare(
+          "SELECT month,version,employeeId,confirmedAt FROM ding_notice WHERE confirmedAt IS NOT NULL OR status='accepted'",
+        )
+        .all()
+      if (existing.length) {
+        const notices = new Map(
+          existing.map((n) => [
+            JSON.stringify([n.month, n.version, n.employeeId]),
+            n.confirmedAt == null ? ('sent' as const) : ('signed' as const),
+          ]),
+        )
+        const state: PayrollState = JSON.parse(
+          String(db.prepare('SELECT value FROM state WHERE id=1').get()!.value),
+        )
+        let changed = false
+        for (const batch of state.batches)
+          for (const version of batch.versions)
+            for (const slip of version.slips) {
+              const status = notices.get(
+                JSON.stringify([batch.month, version.number, slip.id]),
+              )
+              if (
+                status &&
+                slip.status !== 'signed' &&
+                slip.status !== status
+              ) {
+                slip.status = status
+                changed = true
+              }
+            }
+        if (changed)
+          db.prepare('UPDATE state SET rev=rev+1,value=? WHERE id=1').run(
+            JSON.stringify(state),
+          )
+      }
+    }
     db.exec('COMMIT')
     connection = db
     return db
@@ -120,6 +195,21 @@ export function saveState(rev: number, state: PayrollState) {
           message: '已保存的工资条版本必须保留。',
         })
       }
+    }
+    const previousLengths = new Map(
+      old.state.batches.map((b) => [b.month, b.versions.length]),
+    )
+    for (const batch of state.batches) {
+      if (
+        batch.versions
+          .slice(previousLengths.get(batch.month) ?? 0)
+          .some((v) =>
+            v.slips.some((s) => s.status === 'sent' || s.status === 'signed'),
+          )
+      )
+        throw new ORPCError('BAD_REQUEST', {
+          message: '新版工资条不能继承推送或签收状态。',
+        })
     }
     db.prepare('UPDATE state SET rev=?,value=? WHERE id=1').run(
       rev + 1,

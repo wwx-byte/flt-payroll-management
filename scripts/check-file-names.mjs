@@ -12,6 +12,7 @@ async function check(directory) {
     } else if (
       path !== join('src', 'routes', '__root.tsx') &&
       path !== join('src', 'routes', '{-$page}.tsx') &&
+      path !== join('src', 'routes', 'receipt.$.tsx') &&
       !kebabName.test(entry.name)
     ) {
       console.error('文件名应使用 kebab-case：' + path)

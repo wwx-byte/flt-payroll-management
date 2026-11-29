@@ -46,7 +46,7 @@ const slip = z
     gross: cents,
     withheld: cents,
     net: cents,
-    status: z.enum(['draft', 'historical']),
+    status: z.enum(['draft', 'historical', 'sent', 'signed']),
     details,
     sourceEmployeeId: z.string().optional(),
     correction: z
@@ -108,8 +108,25 @@ const operation = oc.errors({
 export const contract = {
   notices: operation
     .route({ method: 'GET', path: '/notices' })
-    .input(z.object({ month, version: z.coerce.number().int().positive() }))
-    .output(z.array(z.object({ employeeId: text, status: z.string() }))),
+    .input(
+      z.union([
+        z.object({
+          month,
+          version: z.coerce.number().int().positive().optional(),
+        }),
+        z.strictObject({}),
+      ]),
+    )
+    .output(
+      z.array(
+        z.object({
+          month,
+          version: z.int().positive(),
+          employeeId: text,
+          status: z.string(),
+        }),
+      ),
+    ),
   push: operation
     .errors({ BAD_REQUEST: { status: 400 }, CONFLICT: { status: 409 } })
     .route({ method: 'POST', path: '/notices' })
@@ -123,6 +140,9 @@ export const contract = {
       }),
     )
     .output(z.object({ status: z.string() })),
+  revision: operation
+    .route({ method: 'GET', path: '/state/revision' })
+    .output(revision),
   read: operation.route({ method: 'GET', path: '/state' }).output(snapshot),
   save: operation
     .errors({ CONFLICT: { status: 409 }, BAD_REQUEST: { status: 400 } })

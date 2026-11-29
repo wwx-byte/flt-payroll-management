@@ -1,6 +1,7 @@
+import { Input } from '@lobehub/ui/es/Input/index'
 import { useRef, useState } from 'react'
 import { useWorkspace } from './context'
-import { Button, Table } from './components'
+import { MonthPicker, Button, Table } from './components'
 import { latest, money, sum } from './model'
 import { download } from './excel'
 import { classes as c } from './styles'
@@ -15,8 +16,7 @@ export function ImportDialog() {
   const [chosen, choose] = useState(month),
     [preview, setPreview] = useState<Preview>(),
     [error, setError] = useState('')
-  const generation = useRef(0),
-    picker = useRef<HTMLInputElement>(null)
+  const generation = useRef(0)
   async function read(file?: File) {
     const id = ++generation.current
     setPreview(undefined)
@@ -72,7 +72,7 @@ export function ImportDialog() {
     }
   }
   async function accept() {
-    if (!preview || !picker.current?.reportValidity()) return
+    if (!preview) return
     const next = structuredClone(state)
     for (const { id, name, dept } of preview.rows)
       if (!next.employees.some((e) => e.id === id))
@@ -97,26 +97,14 @@ export function ImportDialog() {
   }
   return (
     <>
-      <p className={c('statusline')}>
-        适配已导入的工资表结构。核对预览后保存至本机数据库。
-      </p>
       <div className={c('form-grid')}>
         <label>
           薪资所属月份
-          <input
-            ref={picker}
-            required
-            id="import-month"
-            type="month"
-            min="2000-01"
-            max="2099-12"
-            value={chosen}
-            onChange={(e) => choose(e.target.value)}
-          />
+          <MonthPicker id="import-month" value={chosen} onChange={choose} />
         </label>
         <label>
           工资表文件
-          <input
+          <Input
             id="file"
             type="file"
             accept=".xlsx,.xls,.csv"

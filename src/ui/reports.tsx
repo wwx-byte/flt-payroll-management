@@ -1,5 +1,13 @@
+import {
+  Banknote,
+  Wallet,
+  Users,
+  FileCheck,
+  type LucideIcon,
+} from 'lucide-react'
+import Select from '@lobehub/ui/es/Select/index'
 import { useWorkspace } from './context'
-import { Button, Heading, Month, Panel, Table } from './components'
+import { MonthPicker, Button, Heading, Month, Panel, Table } from './components'
 import {
   departments,
   latest,
@@ -14,24 +22,26 @@ import { SlipTable } from './payroll-ledger'
 import { download } from './excel'
 
 function Card({
-  icon,
+  icon: Icon,
   title,
   value,
   hint,
 }: {
-  icon: string
+  icon?: LucideIcon
   title: string
   value: string
-  hint: string
+  hint?: string
 }) {
   return (
     <article className={c('kpi')}>
-      <span className="symbol" aria-hidden="true">
-        {icon}
-      </span>
+      {Icon && (
+        <span className="symbol" aria-hidden="true">
+          <Icon size={18} />
+        </span>
+      )}
       <div className={c('muted')}>{title}</div>
       <strong>{value}</strong>
-      <div className={c('muted')}>{hint}</div>
+      {hint && <div className={c('muted')}>{hint}</div>}
     </article>
   )
 }
@@ -45,10 +55,7 @@ function Charts({ ordered }: { ordered: ReturnType<typeof departments> }) {
     deptMax = Math.max(1, ...ordered.map((d) => Math.abs(d.gross)))
   return (
     <div className={c('columns')}>
-      <Panel
-        title="近 6 个月薪酬趋势"
-        sub="按工资条所属月份统计应发薪资 · 万元"
-      >
+      <Panel title="近 6 个月薪酬趋势" sub="应发 · 万元">
         <div className={c('chart')}>
           {trend.map((p) => (
             <div
@@ -74,7 +81,7 @@ function Charts({ ordered }: { ordered: ReturnType<typeof departments> }) {
           ))}
         </div>
       </Panel>
-      <Panel title="部门应发薪酬" sub="按应发金额排序 · 前 6 个部门">
+      <Panel title="部门应发薪酬" sub="前 6 个部门">
         {ordered.length ? (
           ordered.slice(0, 6).map((d) => (
             <div key={d.name} className={c('dept')}>
@@ -96,18 +103,25 @@ function Charts({ ordered }: { ordered: ReturnType<typeof departments> }) {
     </div>
   )
 }
+function receiptProgress(states: string[]) {
+  const signed = states.filter((s) => s === 'signed').length
+  const pending = states.filter((s) => s === 'sent').length
+  return {
+    value: signed + ' / ' + (signed + pending),
+    pending,
+    drafts: states.filter((s) => s === 'draft').length,
+  }
+}
 export function Dashboard() {
   const { state, month, show, go } = useWorkspace(),
     version = latest(state, month),
     rows = version?.slips || []
+  const progress = receiptProgress(rows.map((row) => row.status))
   const gross = sum(rows, 'gross'),
     prev = sum(latest(state, shift(month, -1))?.slips || [], 'gross')
   return (
     <>
-      <Heading
-        title="薪酬总览"
-        description="查看月度发薪数据、工资条进度和员工签收情况。"
-      >
+      <Heading title="薪酬总览">
         <Month />
         <Button primary onClick={() => show({ kind: 'import' })}>
           导入工资表
@@ -115,7 +129,6 @@ export function Dashboard() {
       </Heading>
       <div className={c('cards')}>
         <Card
-          icon="¥"
           title="应发薪资"
           value={money(gross)}
           hint={
@@ -126,13 +139,11 @@ export function Dashboard() {
           }
         />
         <Card
-          icon="¥"
           title="实发薪资"
           value={money(sum(rows, 'net'))}
           hint={'扣款合计 ' + money(sum(rows, 'withheld'))}
         />
         <Card
-          icon="♙"
           title="发薪人数"
           value={rows.length + ' 人'}
           hint={
@@ -141,14 +152,9 @@ export function Dashboard() {
           }
         />
         <Card
-          icon="✓"
           title="签收进度"
-          value="0 / 0"
-          hint={
-            '待签收 0 人 · 待发放 ' +
-            rows.filter((r) => r.status === 'draft').length +
-            ' 人'
-          }
+          value={progress.value}
+          hint={`待签收 ${progress.pending} 人 · 待发放 ${progress.drafts} 人`}
         />
       </div>
       <Charts ordered={departments(rows)} />
@@ -193,48 +199,39 @@ export function Analysis({
   const months = periods(state, first, last),
     rows = months.flatMap((m) => m.version?.slips ?? []),
     ordered = departments(rows)
+  const progress = receiptProgress(rows.map((row) => row.status))
   const heading = (
-    <Heading
-      title="薪酬分析"
-      description="查看所选区间的公司总额、部门分布和逐月明细。"
-    >
+    <Heading title="薪酬分析">
       <label>
         <span className={c('sr')}>分析周期</span>
-        <select
+        <Select
           id="analysis-mode"
+          aria-label="分析周期"
           value={mode}
-          onChange={(e) =>
-            set({
-              ...options,
-              mode: e.target.value,
-              ...(e.target.value === 'custom' && !options.start
-                ? { start: first, end: last }
-                : {}),
-            })
-          }
-        >
-          {Object.entries(modes).map(([v, l]) => (
-            <option key={v} value={v}>
-              {l}
-            </option>
-          ))}
-        </select>
+          options={Object.entries(modes).map(([value, label]) => ({
+            value,
+            label,
+          }))}
+          onChange={(value) => {
+            if (typeof value === 'string')
+              set({
+                ...options,
+                mode: value,
+                ...(value === 'custom' && !options.start
+                  ? { start: first, end: last }
+                  : {}),
+              })
+          }}
+        />
       </label>
       {mode === 'custom' ? (
         (['start', 'end'] as const).map((key, i) => (
           <label key={key} className={c('analysis-month')}>
             {i ? '结束月份' : '起始月份'}
-            <input
+            <MonthPicker
               id={'analysis-' + key}
-              type="month"
-              min="2000-01"
-              max="2099-12"
-              required
               value={options[key]}
-              onChange={(e) => {
-                if (e.target.validity.valid)
-                  set({ ...options, [key]: e.target.value })
-              }}
+              onChange={(month) => set({ ...options, [key]: month })}
             />
           </label>
         ))
@@ -294,13 +291,12 @@ export function Analysis({
       </p>
       <div className={c('cards')}>
         <Card
-          icon="¥"
+          icon={Banknote}
           title="应发合计"
           value={rows.length ? money(sum(rows, 'gross')) : '—'}
-          hint="按所选区间汇总"
         />
         <Card
-          icon="¥"
+          icon={Wallet}
           title="实发合计"
           value={rows.length ? money(sum(rows, 'net')) : '—'}
           hint={
@@ -308,20 +304,16 @@ export function Analysis({
           }
         />
         <Card
-          icon="♙"
+          icon={Users}
           title="涉及员工"
           value={new Set(rows.map((r) => r.id)).size + ' 人'}
           hint={'工资条共 ' + rows.length + ' 条'}
         />
         <Card
-          icon="✓"
+          icon={FileCheck}
           title="签收进度"
-          value="0 / 0"
-          hint={
-            '待签收 0 条 · 待发放 ' +
-            rows.filter((r) => r.status === 'draft').length +
-            ' 条'
-          }
+          value={progress.value}
+          hint={`待签收 ${progress.pending} 条 · 待发放 ${progress.drafts} 条`}
         />
       </div>
       {mode === 'month' && <Charts ordered={ordered} />}

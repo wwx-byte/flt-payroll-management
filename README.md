@@ -1,6 +1,6 @@
 # 薪资管理系统
 
-正式台账使用 TanStack Start、React、TypeScript 和 StyleX。浏览器通过 TanStack Query 管理读取和保存，前后端通过 oRPC 的 HTTP 接口交换台账，Zod 校验薪资数据。服务使用 Node 内置的 SQLite 驱动，数据库位于项目内的 `data/payroll.sqlite3`。
+正式台账使用 TanStack Start、React、TypeScript、Lobe UI 和 StyleX。浏览器通过 TanStack Query 管理读取和保存，前后端通过 oRPC 的 HTTP 接口交换台账，Zod 校验薪资数据。服务使用 Node 内置的 SQLite 驱动，数据库位于项目内的 `data/payroll.sqlite3`。
 
 ## 开发和启动
 
@@ -14,14 +14,14 @@ pnpm install --frozen-lockfile
 pnpm dev
 ```
 
-已安装指定 pnpm 时可跳过全局安装。开发服务默认监听 [127.0.0.1:8765](http://127.0.0.1:8765/)。运行生产构建时，先停止占用同一端口的开发服务，再执行：
+已安装指定 pnpm 时可跳过全局安装。开发和生产服务均监听所有网卡，默认端口为 8765。局域网设备可通过服务器的内网 IP 访问，本机可访问 [127.0.0.1:8765](http://127.0.0.1:8765/)。运行生产构建时，先停止占用同一端口的开发服务，再执行：
 
 ```sh
 pnpm build
 pnpm start
 ```
 
-生产启动支持 `HOST` 和 `PORT`。通过反向代理访问时，保留浏览器请求的 Host（含非默认端口），并由代理覆盖 `X-Forwarded-Proto` 为实际外部协议。正式服务和开发服务都从工程根目录定位数据库；隔离验证可显式设置 `PAYROLL_DATA_DIR`。切换服务后使用原管理员凭据重新登录。
+生产服务可通过 `PORT` 更改端口。通过反向代理访问时，保留浏览器请求的 Host（含非默认端口），并由代理覆盖 `X-Forwarded-Proto` 为实际外部协议。正式服务和开发服务都从工程根目录定位数据库；隔离验证可显式设置 `PAYROLL_DATA_DIR`。切换服务后使用原管理员凭据重新登录。
 
 ## Linux 服务器单文件部署（Node SEA）
 
@@ -47,11 +47,10 @@ payroll-app/
 在程序旁创建 `.env`，例如：
 
 ```dotenv
-HOST=127.0.0.1
 PORT=8765
 ```
 
-从任意工作目录执行 `/path/to/payroll-app/payroll`。程序启动时读取同目录的 `.env`，已有进程环境变量优先。省略该文件时默认监听 `127.0.0.1:8765`。需要直接从内网访问时，将 `HOST` 设为服务器内网 IP。更改配置后重启。单文件版固定使用程序旁的 `data/`。
+从任意工作目录执行 `/path/to/payroll-app/payroll`。程序启动时读取同目录的 `.env`，已有进程环境变量优先。程序监听所有网卡，默认端口为 8765。更改配置后重启。单文件版固定使用程序旁的 `data/`。
 
 迁移已有台账时，先停止旧服务并备份，将整个数据目录放在程序旁，再启动。空目录首次访问首页时会生成台账和 `data/initial-login.txt`。升级时停止服务、备份台账，校验新版本并只替换 `payroll`，随后重新启动。
 
@@ -64,7 +63,7 @@ scp payroll-linux-amd64 hrxz@192.168.3.86:/home/hrxz/app/payroll/payroll.new &&
 ssh hrxz@192.168.3.86 'bash /home/hrxz/app/payroll/update.sh'
 ```
 
-脚本依赖 Linux 的 Bash、ss 和 flock，以当前用户运行。它核对 8766 的监听进程属于本目录后再停止，保留旧程序为 `payroll.previous`，替换并沿用原监听地址启动新版。新版无法监听时尝试恢复旧程序；日志追加到 `payroll.log`。请在上传前核对 Release 的 SHA256SUMS，并按需备份台账；脚本仅回退程序文件。
+脚本依赖 Linux 的 Bash、ss 和 flock，以当前用户运行。它核对 8766 的监听进程属于本目录后再停止，保留旧程序为 `payroll.previous`，替换后在 8766 端口启动新版。新版无法监听时尝试恢复旧程序；日志追加到 `payroll.log`。请在上传前核对 Release 的 SHA256SUMS，并按需备份台账；脚本仅回退程序文件。
 
 ### 自行构建和验证
 
@@ -111,7 +110,7 @@ pnpm check
 pnpm test
 ```
 
-测试在临时目录创建合成台账，核对 Python 与 Node 的读写兼容、修订号冲突、历史版本保护、浏览器交互和不同宽度下的新旧版布局。本机已有 Chrome 时可使用 `PLAYWRIGHT_CHANNEL=chrome pnpm test`。
+测试在临时目录创建合成台账，核对 Python 与 Node 的读写兼容、修订号冲突、历史版本保护、浏览器交互和不同宽度下的响应式布局。本机已有 Chrome 时可使用 `PLAYWRIGHT_CHANNEL=chrome pnpm test`。
 
 ## 台账和登录
 
@@ -146,4 +145,4 @@ uv run --locked scripts/import-payroll-batches.py < data/历史工资批次.json
 
 在部署目录的 `.env` 设置企业内部应用的 `DINGTALK_APP_KEY`、`DINGTALK_APP_SECRET`、`DINGTALK_AGENT_ID`，另设 `DINGTALK_CORP_ID`（点击钉钉开发者后台右上角企业头像，在企业信息卡片复制 CorpId）和 `PAYROLL_PUBLIC_ORIGIN`（员工手机可达的 HTTP 或 HTTPS 源，例如内网联调使用 `http://192.168.3.86:8766`，正式使用建议选择 `https://payroll.example.com`，不含路径或结尾斜杠），在钉钉后台配置相应网页应用可信域名及端内免登。反向代理至少转发 `/receipt/`，保留 Host 并传递实际访问协议。重启服务。服务器需能通过 HTTPS 访问 `api.dingtalk.com` 和 `oapi.dingtalk.com`。
 
-在「员工薪资档案」点击「设置 userId」绑定本企业员工，留空可解除绑定。在「工资条与签收」选择月份，核对当月最新版、员工和钉钉 userId 后手动推送。通知卡片包含月份、版本及「查看并确认」按钮。员工从钉钉打开后可核对本人明细并确认收悉。每位员工每月每版独立记录在 SQLite 的 `ding_notice` 表中。钉钉明确拒绝时可手动重试；未确认时可手动「再次提醒」，复用原确认链接。发送结果不明时应先核对是否已收到；发送中和已确认的记录禁止再次提醒。「已受理」表示平台接单，不代表送达或签收。
+在「员工薪资档案」点击「设置」绑定本企业员工，留空可解除绑定。在「工资条」选择月份，核对当月最新版、员工和钉钉 userId 后手动推送。通知卡片包含月份、版本及「查看并确认」按钮。员工从钉钉打开后核对本人明细，点击「确认收悉」后手写签名，再点击「提交签名」。签名笔迹和签收时间保存成功后，工资条状态更新为「已签收」。每位员工每月每版独立记录在 SQLite 的 `ding_notice` 表中。钉钉明确拒绝时可手动重试；未确认时可手动「再次提醒」，复用原确认链接。发送结果不明时应先核对是否已收到；发送中和已确认的记录禁止再次提醒。「已受理」表示平台接单，不代表送达或签收。

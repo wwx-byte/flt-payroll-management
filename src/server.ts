@@ -6,7 +6,7 @@ import {
 import { authenticated, login, logout } from './server/auth'
 import { handler } from './server/api'
 import { limitedBody } from './server/body'
-import { receipt } from './server/receipt'
+import { receipt, receiptConfig } from './server/receipt'
 import { database } from './server/store'
 
 const render = createStartHandler(defaultStreamHandler)
@@ -24,12 +24,22 @@ async function dispatch(request: Request, nonce: string) {
   if (request.method === 'POST' && request.headers.get('origin') !== origin) {
     return new Response('请求来源无效。', { status: 403 })
   }
-  const slipId = /^\/receipt\/([a-f0-9-]{36})$/.exec(url.pathname)?.[1]
-  if (slipId) return receipt(request, slipId, nonce)
+  if (url.pathname === '/receipt' || url.pathname.startsWith('/receipt/')) {
+    const slipId = url.pathname.slice('/receipt/'.length).replace(/\/$/, '')
+    if (request.method !== 'GET') return receipt(request, slipId)
+    const config = receiptConfig(slipId)
+    const page = await render(request, { context: { nonce } })
+    return config.error
+      ? new Response(page.body, {
+          status: config.status,
+          headers: page.headers,
+        })
+      : page
+  }
   if (url.pathname === '/login' && request.method === 'POST') {
     const result = await login(request, protocol === 'https:')
     if (result instanceof Response) return result
-    const retry = new URL('/login', origin)
+    const retry = new URL('/login' + url.search, origin)
     const page = await render(
       new Request(retry, {
         headers: {
@@ -76,11 +86,13 @@ export default {
     headers.set('Cache-Control', 'no-store')
     headers.set('X-Content-Type-Options', 'nosniff')
     headers.set('Referrer-Policy', 'same-origin')
-    if (import.meta.env.PROD)
+    if (import.meta.env.PROD) {
+      const { pathname } = new URL(request.url)
       headers.set(
         'Content-Security-Policy',
-        `default-src 'self'; script-src 'self' 'nonce-${nonce}'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors 'none'; base-uri 'none'; form-action 'self'`,
+        `default-src 'self'; script-src 'self' 'nonce-${nonce}'${pathname.startsWith('/receipt/') ? ' https://g.alicdn.com/dingding/dingtalk-jsapi/2.10.3/dingtalk.open.js' : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${pathname === '/receipt-preview' ? "'self'" : "'none'"}; base-uri 'none'; form-action 'self'`,
       )
+    }
     return new Response(response.body, { status: response.status, headers })
   },
 }

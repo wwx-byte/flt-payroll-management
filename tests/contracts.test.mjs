@@ -1,3 +1,5 @@
+import { DatabaseSync } from 'node:sqlite'
+import { join } from 'node:path'
 import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture } from './server-fixture.mjs'
@@ -95,4 +97,53 @@ test('Python / Node SQLite、认证、版本和事务兼容', async (t) => {
     (await fetch(origin + '/api/state', { headers: { cookie } })).status,
     401,
   )
+})
+
+test('旧库通知回填到对应版本，重启和 Python 导入保留签收状态', async (t) => {
+  const { root, launch, sync } = await fixture(t)
+  const db = new DatabaseSync(join(root, 'data', 'payroll.sqlite3'))
+  t.after(() => db.close())
+  const snapshot = () => {
+    const { value, rev } = db
+      .prepare('SELECT value,rev FROM state WHERE id=1')
+      .get()
+    return { state: JSON.parse(value), rev }
+  }
+  const old = snapshot()
+  const batch = old.state.batches[0]
+  const version = batch.versions[0]
+  batch.versions.push({ ...version, number: 2 }, { ...version, number: 3 })
+  db.prepare('UPDATE state SET value=? WHERE id=1').run(
+    JSON.stringify(old.state),
+  )
+  db.exec(
+    'CREATE TABLE ding_notice(month TEXT, version INTEGER, employeeId TEXT, recipient TEXT, status TEXT, task TEXT, receiptId TEXT, confirmedAt TEXT, receiptUrl TEXT, sendingUntil INTEGER DEFAULT 0, PRIMARY KEY(month,version,employeeId))',
+  )
+  const insert = db.prepare(
+    "INSERT INTO ding_notice(month,version,employeeId,recipient,status,confirmedAt) VALUES(?,?,?,'test-user',?,?)",
+  )
+  insert.run(batch.month, 1, version.slips[0].id, 'accepted', null)
+  insert.run(
+    batch.month,
+    2,
+    version.slips[0].id,
+    'unknown',
+    '2026-11-29T00:00:00Z',
+  )
+  const states = () =>
+    snapshot().state.batches[0].versions.map((v) => v.slips[0].status)
+  await launch()
+  assert.deepEqual(states(), ['sent', 'signed', 'historical'])
+  assert.equal(snapshot().rev, old.rev + 1)
+  await launch()
+  assert.equal(snapshot().rev, old.rev + 1)
+  sync([
+    {
+      month: '2026-11',
+      source: 'history.xlsx',
+      checksum: 'next',
+      slips: version.slips,
+    },
+  ])
+  assert.deepEqual(states(), ['sent', 'signed', 'historical'])
 })

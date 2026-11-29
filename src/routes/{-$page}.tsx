@@ -1,9 +1,8 @@
-import { createFileRoute, notFound } from '@tanstack/react-router'
+import { createFileRoute, notFound, redirect } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { getRequest } from '@tanstack/react-start/server'
 import { authenticated } from '../server/auth'
 import { Workplace } from '../ui/workplace'
-import { Login } from '../ui/login'
 
 import { pages, type Page } from '../ui/model'
 
@@ -21,18 +20,13 @@ export const Route = createFileRoute('/{-$page}')({
       return { page: page as Exclude<Page, 'home'> | undefined }
     },
   },
-  loader: () => session(),
-  head: ({ loaderData, params }) => ({
-    meta: [
-      {
-        title: loaderData ? pages[params.page ?? 'home'][0] : '登录薪酬工作台',
-      },
-    ],
+  loader: async ({ params }) => {
+    if (!(await session()))
+      throw redirect({ to: '/login', search: { page: params.page } })
+    return true
+  },
+  head: ({ params }) => ({
+    meta: [{ title: pages[params.page ?? 'home']?.[0] ?? '薪酬工作台' }],
   }),
-  component: Index,
+  component: () => <Workplace page={Route.useParams().page ?? 'home'} />,
 })
-function Index() {
-  const signedIn = Route.useLoaderData()
-  const page = Route.useParams().page ?? 'home'
-  return signedIn ? <Workplace page={page} /> : <Login error="" page={page} />
-}

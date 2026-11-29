@@ -7,7 +7,7 @@ const period = value => value.slice(0,4)+" 年 "+Number(value.slice(5))+" 月";
 const dateTime = value => new Date(value).toLocaleString("zh-CN",{hour12:false,timeZone:"Asia/Shanghai"});
 const pages = {
   home:["薪酬总览","▦"], employees:["员工薪资档案","♙"], ledger:["月度薪资台账","▤"],
-  delivery:["工资条与签收","✎"], analysis:["薪酬分析","▥"]
+  delivery:["工资条","✎"], analysis:["薪酬分析","▥"]
 };
 const statuses = {draft:"待发放",sent:"待签收",signed:"已签收",archived:"已更正",historical:"历史导入"};
 const key = "payroll-workbench-v1";
@@ -230,9 +230,9 @@ function ledger(delivery) {
   const rows = slips(), v=current(), c=counts(rows);
   const historyCount = rows.filter(row=>row.status==="historical").length;
   const stats = delivery ? '待发放 '+c.draft+' 人　·　待签收 '+c.sent+' 人　·　已签收 '+c.signed+' 人'+(historyCount?'　·　历史导入 '+historyCount+' 人':"") :
-    (v ? '第 '+v.number+' 版　·　'+rows.length+' 人　·　应发 '+money(sum(rows,"gross"))+'　·　实发 '+money(sum(rows,"net")) : period(month));
+    (v ? (v.number>1?'第 '+v.number+' 版　·　':'')+rows.length+' 人　·　应发 '+money(sum(rows,"gross"))+'　·　实发 '+money(sum(rows,"net")) : period(month));
   const filterBox = '<label><span class="sr">签收状态</span><select id="status-filter">'+[["","全部状态"],...Object.entries(statuses).filter(([value])=>value!=="archived" && (value!=="historical" || production))].map(([value,label])=>'<option value="'+value+'" '+(filter===value?"selected":"")+'>'+label+'</option>').join("")+'</select></label>';
-  return head(delivery?"工资条与签收":"月度薪资台账",delivery?"查看发放进度、预览手机签字页，并查阅员工手写签名。":"核对每位员工的应发、扣款及实发明细。",selector()+
+  return head(delivery?"工资条":"月度薪资台账",delivery?"查看发放进度、预览手机签字页，并查阅员工手写签名。":"核对每位员工的应发、扣款及实发明细。",selector()+
     (delivery?(production?"":button("模拟批量发放","send",true,c.draft?"":"disabled")):button("导入工资表","import",true)))+
     (delivery?'<p class="statusline">'+(production?"历史导入保留工资条金额，钉钉推送与员工签收待接入。":"演示模式下，发放操作更新本机状态，员工签收可在此模拟。")+'</p>':"")+
     panel(delivery?"签收明细":"员工工资明细",stats,employeeSearchPanel("payslip",payslipResults(delivery)),
@@ -309,7 +309,7 @@ function slipDetails(row) {
   });
   const correction = row.correction;
   const corrected = correction?.reason ? '<div class="statusline"><strong>金额更正</strong><br>'+
-    '原为第 '+html(correction.previousVersion)+' 版：应发 '+money(correction.gross)+' · 应发后扣款 '+money(correction.withheld)+' · 实发 '+money(correction.net)+
+    (correction.previousVersion>1?'原为第 '+html(correction.previousVersion)+' 版':'更正前')+'：应发 '+money(correction.gross)+' · 应发后扣款 '+money(correction.withheld)+' · 实发 '+money(correction.net)+
     '<br>更正时间 '+dateTime(correction.at)+'<br>原因：'+html(correction.reason)+'</div>' : "";
   return payTotals(row)+corrected+(correction?'<h3>原工资表分项</h3>':"")+
     (details.length?'<div class="slip-groups">'+details.join("")+'</div>':'<p class="muted">该工资条没有保存分项明细。</p>');
@@ -318,7 +318,7 @@ function preview(version, index, mode) {
   const row = version.slips[index];
   if (!row) return;
   const archived=version!==current();
-  const header = '<p class="muted">'+period(month)+' · 第 '+version.number+' 版'+(archived?' · 历史版本':'')+' · '+html(row.name)+' / '+html(row.id)+' · '+html(row.dept)+'</p>'+
+  const header = '<p class="muted">'+period(month)+(version.number>1?' · 第 '+version.number+' 版':'')+(archived?' · 历史版本':'')+' · '+html(row.name)+' / '+html(row.id)+' · '+html(row.dept)+'</p>'+
     (row.sourceEmployeeId?'<p class="muted">原表工号 '+html(row.sourceEmployeeId)+'</p>':"");
   const summary = header+slipDetails(row);
   const meta = row.sentAt?'<p class="muted">模拟发放时间 '+dateTime(row.sentAt)+'</p>':"";
@@ -496,7 +496,7 @@ function payRangeDialog(index) {
       table(["工资所属月","应发","应发后扣款","实发","工资条"],rows.map(({month:value,slip,version})=>[
         period(value),slip?editableAmount(value,"gross","应发",slip.gross):"—",
         slip?editableAmount(value,"withheld","应发后扣款",slip.withheld):"—",slip?money(slip.net):"—",
-        slip?badge(slip.status)+' <span class="muted">第 '+version+' 版</span>':'<span class="muted">无记录</span>'
+        slip?badge(slip.status)+(version>1?' <span class="muted">第 '+version+' 版</span>':''):'<span class="muted">无记录</span>'
       ]));
     if (exportExcel) {
       const amount = row => ["gross","withheld","net"].map(field=>row ? row[field]/100 : null);
@@ -690,12 +690,12 @@ function addHistory(index) {
 function versions() {
   const batch=batchFor();
   dialog("历史工资条版本",table(["版本","保存时间","来源","操作"],batch.versions.map((v,i)=>[
-    "第 "+v.number+" 版",dateTime(v.createdAt),html(v.source),link("查看员工工资条","version",i)
+    v.number>1?"第 "+v.number+" 版":"—",dateTime(v.createdAt),html(v.source),link("查看员工工资条","version",i)
   ])));
 }
 function viewVersion(i) {
   const v=batchFor().versions[i];
-  dialog("第 "+v.number+" 版 · 工资条",table(["员工","工号","实发合计","签收情况","操作"],v.slips.map((r,index)=>[
+  dialog((v.number>1?"第 "+v.number+" 版 · ":"")+"工资条",table(["员工","工号","实发合计","签收情况","操作"],v.slips.map((r,index)=>[
     html(r.name),html(r.id),money(r.net),badge(r.status),'<button type="button" class="link" data-action="archived-slip" data-index="'+index+'" data-version="'+i+'">查看详情</button>'
   ])));
 }

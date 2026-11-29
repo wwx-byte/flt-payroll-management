@@ -24,6 +24,8 @@ def sync(batches):
                     continue
                 raise ValueError(month + " 已有不同版本，请通过界面复核后导入。")
             for row in batch["slips"]:
+                if row["status"] not in ("draft", "historical"):
+                    raise ValueError("导入的工资条不能包含推送或签收状态。")
                 employee = employees.get(row["id"])
                 if employee is None:
                     employee = {key: row[key] for key in ("id", "name", "dept")}

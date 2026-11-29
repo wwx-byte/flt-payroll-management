@@ -37,18 +37,9 @@ listener_pid() {
 }
 line=$(listener) || fail "ss 无法读取端口信息，未修改服务。"
 old_pid=''
-endpoint=8766
 if [[ -n "$line" ]]; then
   [[ "$line" != *$'\n'* ]] || fail "8766 存在多个监听套接字，未修改服务：$line"
   old_pid=$(listener_pid "$line") || fail "8766 已占用，但无法证明监听者是本目录的 payroll，未修改服务：$line"
-  read -r _ _ _ endpoint _ <<< "$line"
-  host=${endpoint%:8766}
-  host=${host#\[}
-  host=${host%\]}
-  [[ "$host" != '*' ]] || host='::'
-  export HOST="$host"
-else
-  echo "8766 当前空闲，将按 HOST 环境变量或 .env 的地址启动新版。"
 fi
 
 stop_pid() {
@@ -83,7 +74,7 @@ if [[ -n "$old_pid" ]]; then
   stop_pid "$old_pid" || fail "旧服务未正常停止，程序尚未替换。"
 fi
 if mv -fT -- payroll.new payroll && start_service; then
-  echo "更新成功，PID=$new_pid，监听 $endpoint。"
+  echo "更新成功，PID=$new_pid，监听端口 8766。"
   exit 0
 fi
 

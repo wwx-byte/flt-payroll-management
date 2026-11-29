@@ -3,10 +3,18 @@ import type { PayrollState, Version } from '../api/contract'
 import type { Page } from './model'
 export type DialogView =
   | { kind: 'import' | 'addEmployee' | 'versions' }
-  | { kind: 'history' | 'range' | 'addHistory'; id: string }
+  | { kind: 'history' | 'range' | 'addHistory' | 'dingUser'; id: string }
   | { kind: 'version'; version: Version }
   | { kind: 'slip'; version: Version; index: number }
 export interface Workspace {
+  noticeStatus: (
+    month: string,
+    version: number,
+    id: string,
+  ) => string | undefined
+  noticesReady: boolean
+  noticesFailed: boolean
+  refreshNotices: () => Promise<unknown>
   state: PayrollState
   month: string
   setMonth: (s: string) => void

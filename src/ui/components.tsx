@@ -1,3 +1,11 @@
+import {
+  DatePicker,
+  datePickerLocaleZhCN,
+} from '@lobehub/ui/es/DatePicker/index'
+import Tag from '@lobehub/ui/es/Tag/index'
+import LobeTable, { type TableSize } from '@lobehub/ui/es/Table/index'
+import { Button as LobeButton } from '@lobehub/ui/es/Button/index'
+import { Input } from '@lobehub/ui/es/Input/index'
 import { useState, useRef, useEffect, type ReactNode } from 'react'
 import { classes as c } from './styles'
 import { money, statuses, type Amounts } from './model'
@@ -15,14 +23,14 @@ export function Button({
   disabled?: boolean
 }) {
   return (
-    <button
-      type="button"
-      className={c(primary ? 'btn primary' : 'btn')}
+    <LobeButton
+      htmlType="button"
+      type={primary ? 'primary' : 'default'}
       disabled={disabled}
       onClick={onClick}
     >
       {children}
-    </button>
+    </LobeButton>
   )
 }
 export function Link({
@@ -33,28 +41,37 @@ export function Link({
   onClick: () => void
 }) {
   return (
-    <button type="button" className={c('link')} onClick={onClick}>
+    <LobeButton htmlType="button" type="link" onClick={onClick}>
       {children}
-    </button>
+    </LobeButton>
   )
 }
 export function Badge({ status }: { status: keyof typeof statuses }) {
-  return <span className={c('pill ' + status)}>{statuses[status]}</span>
+  return (
+    <Tag
+      color={
+        status === 'signed'
+          ? 'success'
+          : status === 'sent'
+            ? 'warning'
+            : undefined
+      }
+    >
+      {statuses[status]}
+    </Tag>
+  )
 }
 export function Heading({
   title,
-  description,
   children,
 }: {
   title: string
-  description: string
   children?: ReactNode
 }) {
   return (
     <div className={c('page-head')}>
       <div>
         <h1>{title}</h1>
-        <p>{description}</p>
       </div>
       <div className={c('actions')}>{children}</div>
     </div>
@@ -89,41 +106,96 @@ export function Table({
   rows,
   empty = '当前月份暂无记录',
   region,
+  showTotal,
+  fillHeight,
+  scrollable = true,
+  size = 'small',
 }: {
-  headers: string[]
+  headers: (string | { title: string; fixed: 'right'; align: 'center' })[]
   rows: ReactNode[][]
   empty?: string
   region?: string
+  size?: TableSize
+  scrollable?: boolean
+  fillHeight?: boolean
+  showTotal?: (total: number) => string
 }) {
-  if (!rows.length) return <p className={c('empty')}>{empty}</p>
+  if (!rows.length)
+    return (
+      <p className={c('empty')} role="status">
+        {empty}
+        {showTotal && ' · ' + showTotal(0)}
+      </p>
+    )
   return (
     <div
-      className={c('tablebox')}
+      className={scrollable ? c('tablebox') : undefined}
       role={region ? 'region' : undefined}
       tabIndex={region ? 0 : undefined}
       aria-label={region}
     >
-      <table>
-        <thead>
-          <tr>
-            {headers.map((s, i) => (
-              <th scope="col" key={i}>
-                {s}
-              </th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          {rows.map((row, i) => (
-            <tr key={i}>
-              {row.map((cell, j) => (
-                <td key={j}>{cell}</td>
-              ))}
-            </tr>
-          ))}
-        </tbody>
-      </table>
+      <LobeTable
+        pagination={
+          showTotal
+            ? {
+                defaultPageSize: 20,
+                showTotal: (total) => (
+                  <span role="status">{showTotal(total)}</span>
+                ),
+                showSizeChanger: false,
+                size: 'small',
+              }
+            : false
+        }
+        scroll={
+          scrollable
+            ? { x: 'max-content', y: fillHeight ? '100%' : undefined }
+            : {}
+        }
+        tableLayout={scrollable ? undefined : 'fixed'}
+        size={size}
+        columns={headers.map((header, i) => ({
+          key: i,
+          fixed: region && i === 0 ? 'left' : undefined,
+          ...(typeof header === 'string' ? { title: header } : header),
+          render: (_value, row: { cells: ReactNode[] }) => row.cells[i],
+        }))}
+        dataSource={rows.map((cells, key) => ({ key, cells }))}
+      />
     </div>
+  )
+}
+export function MonthPicker({
+  value,
+  onChange,
+  id,
+  minYear = 2000,
+  disabled,
+}: {
+  value: string
+  onChange: (month: string) => void
+  id?: string
+  minYear?: number
+  disabled?: boolean
+}) {
+  return (
+    <DatePicker
+      picker="month"
+      format="YYYY-MM"
+      locale={datePickerLocaleZhCN}
+      id={id}
+      value={value}
+      disabled={disabled}
+      allowClear={false}
+      minDate={new Date(minYear, minYear === 1999 ? 1 : 0, 1)}
+      maxDate={new Date(2099, 11, 31)}
+      onChange={(_, month) => {
+        if (month) onChange(month)
+      }}
+      getPopupContainer={(node) =>
+        node.closest<HTMLElement>('[role="dialog"]') ?? document.body
+      }
+    />
   )
 }
 export function Month() {
@@ -131,17 +203,7 @@ export function Month() {
   return (
     <label>
       <span className={c('sr')}>薪资月份</span>
-      <input
-        type="month"
-        id="month"
-        min="2000-01"
-        max="2099-12"
-        value={month}
-        onChange={(e) => {
-          if (e.target.value && e.target.validity.valid)
-            setMonth(e.target.value)
-        }}
-      />
+      <MonthPicker id="month" value={month} onChange={setMonth} />
     </label>
   )
 }
@@ -197,7 +259,7 @@ export function Department({
         setBusy(false)
       }}
     >
-      <input
+      <Input
         ref={input}
         name="dept"
         aria-label="部门"
@@ -206,35 +268,30 @@ export function Department({
         defaultValue={dept}
         disabled={busy}
       />
-      <button className={c('link')} disabled={busy}>
+      <LobeButton htmlType="submit" type="link" disabled={busy}>
         保存
-      </button>
-      <button
-        type="button"
-        className={c('link')}
-        disabled={busy}
-        onClick={close}
-      >
+      </LobeButton>
+      <LobeButton htmlType="button" type="link" disabled={busy} onClick={close}>
         取消
-      </button>
+      </LobeButton>
       <span className={c('pay-edit-error')} role="alert">
         {error}
       </span>
     </form>
   ) : (
-    <button
+    <LobeButton
       ref={button}
-      className={c('link')}
+      type="link"
       aria-label={name + '的部门：' + dept + '，点击编辑'}
       onClick={(e) => {
         const active = e.currentTarget
-          .closest('dialog,.tablebox')
+          .closest('[role=dialog],.tablebox')
           ?.querySelector<HTMLInputElement>('.inline-dept-form input')
         if (active) active.focus()
         else edit(true)
       }}
     >
       {dept}
-    </button>
+    </LobeButton>
   )
 }
