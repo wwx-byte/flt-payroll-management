@@ -9,3 +9,5 @@ __pycache__/
 /.nitro/
 /build/
 /test-results/
+/.env
+/release/

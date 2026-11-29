@@ -23,6 +23,49 @@ pnpm start
 
 生产启动支持 `HOST` 和 `PORT`。通过反向代理访问时，保留浏览器请求的 Host（含非默认端口），并由代理覆盖 `X-Forwarded-Proto` 为实际外部协议。正式服务和开发服务都从工程根目录定位数据库；隔离验证可显式设置 `PAYROLL_DATA_DIR`。切换服务后使用原管理员凭据重新登录。
 
+## Linux 服务器单文件部署（Node SEA）
+
+程序内含 Node、服务端模块和浏览器资源。服务器只需与发布二进制兼容的 Linux 系统。运行 `uname -m`：`x86_64` 选 `payroll-linux-amd64`，`aarch64` 选 `payroll-linux-arm64`。CI 在 Ubuntu 24.04 两种架构上分别原生构建并启动验证。
+
+从相应版本的 GitHub Release 下载一个二进制和 `SHA256SUMS`，进入下载目录执行（以 amd64 为例）：
+
+```sh
+sha256sum --ignore-missing --check SHA256SUMS
+install -m 0755 payroll-linux-amd64 /path/to/payroll-app/payroll
+```
+
+先创建示例中的部署目录，确保运行账户能读写其中的 `data/`，或能在首次启动时创建它。部署布局如下：
+
+```text
+payroll-app/
+├── payroll
+├── .env
+└── data/
+    └── payroll.sqlite3
+```
+
+在程序旁创建 `.env`，例如：
+
+```dotenv
+HOST=127.0.0.1
+PORT=8765
+```
+
+从任意工作目录执行 `/path/to/payroll-app/payroll`。程序启动时读取同目录的 `.env`，已有进程环境变量优先。省略该文件时默认监听 `127.0.0.1:8765`。需要直接从内网访问时，将 `HOST` 设为服务器内网 IP。更改配置后重启。单文件版固定使用程序旁的 `data/`。
+
+迁移已有台账时，先停止旧服务并备份，将整个数据目录放在程序旁，再启动。空目录首次访问首页时会生成台账和 `data/initial-login.txt`。升级时停止服务、备份台账，校验新版本并只替换 `payroll`，随后重新启动。
+
+### 自行构建和验证
+
+在目标平台的构建机上使用工程锁定的 Node 和 pnpm，安装依赖后运行：
+
+```sh
+pnpm build:sea
+python3 scripts/check-sea.py
+```
+
+产物为 `release/payroll`。构建脚本只嵌入生产服务端模块、前端资源和启动入口。验证脚本用临时目录检查配置、静态文件、登录、台账保存及重启读回。GitHub Actions 在 PR、main 推送和手动运行时上传两种架构的产物；推送 `v*` 标签且验证通过后，发布两个可执行文件及 `SHA256SUMS`。
+
 ## Docker Compose
 
 容器运行编译后的 Node 服务。Compose 默认在宿主机所有网络接口发布 `8765` 端口，使用当前目录下的 `data/` 持久化数据库和初始登录文件。已有台账时先停止使用该库的旧服务。首次使用空目录时，首次访问页面会创建台账。
@@ -33,18 +76,6 @@ docker compose up -d --build
 ```
 
 从工程根目录执行以上命令，容器使用镜像内的 `node` 用户。Linux 上，挂载目录的所有者应与容器用户匹配（常规 Docker 配置下为 UID 1000），并确保该用户可以读写数据库。Compose 固定挂载与 `compose.yaml` 同级的 `data/` 目录，可通过 `PAYROLL_PORT` 指定宿主机端口。浏览器可直接使用宿主机的局域网 IP 或域名访问；提交操作按当前请求来源校验。
-
-## GitHub Release 离线安装
-
-GitHub Actions 在 PR 和 main 推送时检查、测试并构建镜像；推送版本标签（如 `v1.0.0`）并通过验证后，会发布 Release。每个 Release 包含 Linux amd64、arm64 两个独立的压缩镜像、`compose.yaml` 和 `SHA256SUMS`。下载适合部署机器的镜像和 Compose 文件，在同一目录执行（以 amd64 为例）：
-
-```sh
-docker load -i flt-payroll-management-v1.0.0-linux-amd64.tar.gz
-mkdir -p data
-PAYROLL_IMAGE=flt-payroll-management:v1.0.0 docker compose up -d --no-build --pull never
-```
-
-使用已有台账时，将包含 `payroll.sqlite3` 的 `data/` 目录放在 `compose.yaml` 旁。日常升级时载入新版本镜像，然后更换 `PAYROLL_IMAGE` 并重新执行 Compose 启动命令。GitHub 要求单个 Release 附件小于 2 GiB，工作流在上传前检查每个压缩包的实际字节数。[GitHub Release 限制](https://docs.github.com/en/repositories/releasing-projects-on-github/about-releases#storage-and-bandwidth-quotas)
 
 ## 工程目录
 

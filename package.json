@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite dev --host 127.0.0.1 --port 8765 --strictPort",
     "build": "vite build",
+    "build:sea": "pnpm build && node scripts/build-sea.mjs",
     "start": "node scripts/start.mjs",
     "check": "pnpm lint && pnpm format:check && pnpm typecheck",
     "test": "node --test tests/*.test.mjs",

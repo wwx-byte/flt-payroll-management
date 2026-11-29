@@ -1,0 +1,73 @@
+name: Verify and package payroll
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  executable:
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      matrix:
+        include:
+          - arch: amd64
+            runner: ubuntu-24.04
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version-file: .node-version
+      - name: Install dependencies
+        run: |
+          npm install --global "$(node -p 'require("./package.json").packageManager')"
+          pnpm install --frozen-lockfile
+      - name: Build and verify native executable
+        run: |
+          pnpm build:sea
+          python3 scripts/check-sea.py
+      - uses: astral-sh/setup-uv@v7
+        if: matrix.arch == 'amd64'
+      - name: Verify application
+        if: matrix.arch == 'amd64'
+        run: |
+          uv python install 3.12
+          pnpm exec playwright install --with-deps chromium
+          pnpm check
+          pnpm test
+      - name: Name release binary
+        run: mv release/payroll "release/payroll-linux-${{ matrix.arch }}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: payroll-linux-${{ matrix.arch }}
+          path: release/payroll-linux-${{ matrix.arch }}
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: executable
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: payroll-linux-*
+          path: assets
+          merge-multiple: true
+      - name: Publish executables and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cd assets
+          sha256sum payroll-linux-amd64 payroll-linux-arm64 > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes
