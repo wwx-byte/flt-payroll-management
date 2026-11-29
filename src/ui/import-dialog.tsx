@@ -1,8 +1,10 @@
+import { FormError } from './form-error'
+import { currentSlips, samePay } from '../api/slip-versions'
 import { Input } from '@lobehub/ui/es/Input/index'
 import { useRef, useState } from 'react'
 import { useWorkspace } from './context'
 import { MonthPicker, Button, Table } from './components'
-import { latest, money, sum } from './model'
+import { money, sum } from './model'
 import { download } from './excel'
 import { classes as c } from './styles'
 import { sampleRows } from './sample'
@@ -71,10 +73,16 @@ export function ImportDialog() {
         setError(e instanceof Error ? e.message : '无法读取工资表。')
     }
   }
+  const existing = currentSlips(state.batches.find((b) => b.month === chosen))
+  const changed =
+    preview?.rows.filter((row) => {
+      const previous = existing.get(row.id)
+      return !previous || !samePay(previous.row, row)
+    }) ?? []
   async function accept() {
-    if (!preview) return
+    if (!preview || !changed.length) return
     const next = structuredClone(state)
-    for (const { id, name, dept } of preview.rows)
+    for (const { id, name, dept } of changed)
       if (!next.employees.some((e) => e.id === id))
         next.employees.push({ id, name, dept, history: [] })
     let batch = next.batches.find((b) => b.month === chosen)
@@ -83,16 +91,17 @@ export function ImportDialog() {
       next.batches.push(batch)
     }
     batch.versions.push({
+      partial: true,
       number: batch.versions.length + 1,
       source: preview.file,
       createdAt: new Date().toISOString(),
-      slips: preview.rows.map((row) => ({ ...row, status: 'draft' })),
+      slips: changed.map((row) => ({ ...row, status: 'draft' })),
     })
     if (await save(next)) {
       setMonth(chosen)
       go('ledger')
       show(null)
-      notify('已保存 ' + preview.rows.length + ' 条工资条。')
+      notify('已保存 ' + changed.length + ' 条工资条。')
     }
   }
   return (
@@ -122,7 +131,7 @@ export function ImportDialog() {
         </Button>
       </div>
       <div id="import-result" aria-live="polite">
-        {error && <p className={c('statusline error')}>{error}</p>}
+        <FormError message={error} />
         {preview && (
           <>
             <p className={c('statusline')}>
@@ -137,9 +146,11 @@ export function ImportDialog() {
               {money(sum(preview.rows, 'withheld'))} · 实发{' '}
               {money(sum(preview.rows, 'net'))}
             </p>
-            {latest(state, chosen) && (
+            {existing.size > 0 && (
               <p className={c('statusline warn')}>
-                保存后会生成该月新版，历史工资条和签名可继续查阅。新版需重新发放和签收。
+                新增或变更 {changed.length} 人，明细相同{' '}
+                {preview.rows.length - changed.length}{' '}
+                人。仅新增或变更的工资条进入待发放。
               </p>
             )}
             <Table
@@ -149,7 +160,7 @@ export function ImportDialog() {
                 .map((r) => [r.name, r.id, money(r.gross), money(r.net)])}
             />
             <div className={c('actions signature-actions')}>
-              <Button primary onClick={accept}>
+              <Button primary disabled={!changed.length} onClick={accept}>
                 保存至月度台账
               </Button>
             </div>

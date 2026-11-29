@@ -1,3 +1,4 @@
+import { currentSlips } from '../api/slip-versions.ts'
 import {
   LayoutDashboard,
   Users,
@@ -5,13 +6,7 @@ import {
   FileCheck,
   ChartColumn,
 } from 'lucide-react'
-import type {
-  PayrollState,
-  Slip,
-  Employee,
-  Standard,
-  Version,
-} from '../api/contract'
+import type { PayrollState, Slip, Employee, Standard } from '../api/contract'
 export const pages = {
   home: ['薪酬总览', LayoutDashboard],
   employees: ['员工薪资档案', Users],
@@ -22,9 +17,8 @@ export const pages = {
 export type Page = keyof typeof pages
 export const statuses = {
   draft: '待发放',
-  sent: '待签收',
-  signed: '已签收',
-  historical: '历史导入',
+  sent: '待确认',
+  signed: '已确认',
 }
 export const money = (value: number) =>
   '¥' +
@@ -58,10 +52,19 @@ export function shift(month: string, offset: number) {
   const [y, m] = month.split('-').map(Number)
   return new Date(Date.UTC(y, m - 1 + offset, 1)).toISOString().slice(0, 7)
 }
-export const latest = (state: PayrollState, month: string) =>
-  state.batches.find((b) => b.month === month)?.versions.at(-1)
+export function latest(state: PayrollState, month: string) {
+  const batch = state.batches.find((b) => b.month === month)
+  const last = batch?.versions.at(-1)
+  if (!last) return undefined
+  const entries = currentSlips(batch)
+  return {
+    ...last,
+    entries,
+    slips: Array.from(entries.values(), (entry) => entry.row),
+  }
+}
 export function periods(state: PayrollState, start: string, end: string) {
-  const result: { month: string; version?: Version }[] = []
+  const result: { month: string; version?: ReturnType<typeof latest> }[] = []
   for (let month = start; month <= end; month = shift(month, 1))
     result.push({ month, version: latest(state, month) })
   return result
@@ -91,31 +94,53 @@ export function revise(
   id: string,
   change: { dept: string } | Amounts,
 ) {
-  const next = structuredClone(state),
-    batch = next.batches.find((b) => b.month === month)!
-  const last = batch.versions.at(-1)!,
-    slips = structuredClone(last.slips),
-    slip = slips.find((s) => s.id === id)!
+  const next = structuredClone(state)
+  let batch = next.batches.find((b) => b.month === month)
+  if (!batch) {
+    batch = { month, versions: [] }
+    next.batches.push(batch)
+  }
+  const previous = currentSlips(batch).get(id)
+  let slip: Slip
+  if (previous) slip = { ...previous.row }
+  else {
+    const employee = next.employees.find((e) => e.id === id)
+    if (!employee || !('gross' in change)) throw new Error('找不到工资记录。')
+    slip = {
+      id,
+      name: employee.name,
+      dept: employee.dept,
+      ...change,
+      status: 'draft',
+      details: [],
+    }
+  }
   const now = new Date().toISOString()
-  if ('gross' in change)
+  if (previous && 'gross' in change)
     slip.correction = {
       at: now,
-      previousVersion: last.number,
+      previousVersion: previous.version.number,
       gross: slip.gross,
       withheld: slip.withheld,
       net: slip.net,
     }
   Object.assign(slip, change)
-  for (const row of slips) {
-    if (row.status !== 'historical') row.status = 'draft'
-    delete row.signature
-    delete row.sentAt
-  }
+  slip.status = 'draft'
+  delete slip.signature
+  delete slip.sentAt
   batch.versions.push({
-    number: last.number + 1,
-    source: ('dept' in change ? '修改工资条部门' : '修改工资金额') + ' · ' + id,
+    partial: true,
+    number: batch.versions.length + 1,
+    source:
+      (!previous
+        ? '补录工资金额'
+        : 'dept' in change
+          ? '修改工资条部门'
+          : '修改工资金额') +
+      ' · ' +
+      id,
     createdAt: now,
-    slips,
+    slips: [slip],
   })
   return next
 }

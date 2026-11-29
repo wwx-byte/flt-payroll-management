@@ -113,6 +113,8 @@ test('旧库通知回填到对应版本，重启和 Python 导入保留签收状
   const batch = old.state.batches[0]
   const version = batch.versions[0]
   batch.versions.push({ ...version, number: 2 }, { ...version, number: 3 })
+  batch.versions[2].slips = [{ ...version.slips[0], status: 'historical' }]
+  delete batch.versions[2].sourceType
   db.prepare('UPDATE state SET value=? WHERE id=1').run(
     JSON.stringify(old.state),
   )
@@ -133,17 +135,22 @@ test('旧库通知回填到对应版本，重启和 Python 导入保留签收状
   const states = () =>
     snapshot().state.batches[0].versions.map((v) => v.slips[0].status)
   await launch()
-  assert.deepEqual(states(), ['sent', 'signed', 'historical'])
-  assert.equal(snapshot().rev, old.rev + 1)
+  assert.deepEqual(states(), ['sent', 'signed', 'signed'])
+  assert.equal(snapshot().state.batches[0].versions[2].sourceType, 'historical')
+  assert.equal(snapshot().rev, old.rev + 2)
   await launch()
-  assert.equal(snapshot().rev, old.rev + 1)
+  assert.equal(snapshot().rev, old.rev + 2)
   sync([
     {
       month: '2026-11',
       source: 'history.xlsx',
       checksum: 'next',
-      slips: version.slips,
+      slips: [{ ...version.slips[0], status: 'historical' }],
     },
   ])
-  assert.deepEqual(states(), ['sent', 'signed', 'historical'])
+  const imported = snapshot().state.batches[1].versions[0]
+  assert.equal(imported.sourceType, 'historical')
+  assert.equal(imported.source, 'history.xlsx')
+  assert.equal(imported.slips[0].status, 'signed')
+  assert.deepEqual(states(), ['sent', 'signed', 'signed'])
 })

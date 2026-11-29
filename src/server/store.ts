@@ -1,3 +1,4 @@
+import { currentSlips, samePay } from '../api/slip-versions.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
   existsSync,
@@ -93,6 +94,45 @@ export function database() {
     ) {
       db.exec('ALTER TABLE ding_notice ADD COLUMN signature TEXT')
     }
+    db.exec(`CREATE TABLE IF NOT EXISTS withdrawn_receipt (receiptId TEXT PRIMARY KEY);
+      CREATE TRIGGER IF NOT EXISTS archive_withdrawn_receipt AFTER UPDATE OF receiptId ON ding_notice
+      WHEN OLD.status='withdrawn' AND OLD.receiptId IS NOT NULL AND OLD.receiptId IS NOT NEW.receiptId
+      BEGIN INSERT OR IGNORE INTO withdrawn_receipt VALUES(OLD.receiptId); END`)
+    // Older ledgers used a receipt status to identify historical imports.
+    const ledger = JSON.parse(
+      String(db.prepare('SELECT value FROM state WHERE id=1').get()!.value),
+    ) as {
+      batches: {
+        versions: {
+          checksum?: string
+          sourceType?: string
+          slips: { status: string }[]
+        }[]
+      }[]
+    }
+    let migrated = false
+    for (const batch of ledger.batches)
+      for (const version of batch.versions) {
+        const imported =
+          version.checksum ||
+          version.slips.some((s) => s.status === 'historical')
+        if (imported && version.sourceType !== 'historical') {
+          version.sourceType = 'historical'
+          migrated = true
+        }
+        for (const slip of version.slips)
+          if (slip.status === 'historical') {
+            slip.status = 'signed'
+            migrated = true
+          } else if (slip.status === 'withdrawn') {
+            slip.status = 'draft'
+            migrated = true
+          }
+      }
+    if (migrated)
+      db.prepare('UPDATE state SET value=?, rev=rev+1 WHERE id=1').run(
+        JSON.stringify(ledger),
+      )
     if (
       !db
         .prepare(
@@ -174,6 +214,45 @@ export function readState(): { rev: number; state: PayrollState } {
     .get()!
   return { rev: Number(row.rev), state: JSON.parse(String(row.value)) }
 }
+export function withdrawSlip({
+  month,
+  version,
+  employeeId,
+}: {
+  month: string
+  version: number
+  employeeId: string
+}) {
+  const db = database()
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const { state } = readState()
+    const entry = currentSlips(
+      state.batches.find((b) => b.month === month),
+    ).get(employeeId)
+    const slip = entry?.row
+    if (entry?.version.number !== version || !slip)
+      throw new ORPCError('CONFLICT', {
+        message: '工资条版本已变化，请刷新后重试。',
+      })
+    if (slip.status === 'signed')
+      throw new ORPCError('CONFLICT', { message: '已确认的工资条无法撤回。' })
+    db.prepare(
+      "UPDATE ding_notice SET status='withdrawn',sendingUntil=0 WHERE month=? AND version=? AND employeeId=? AND status!='withdrawn'",
+    ).run(month, version, employeeId)
+    if (slip.status !== 'draft') {
+      slip.status = 'draft'
+      db.prepare('UPDATE state SET rev=rev+1,value=? WHERE id=1').run(
+        JSON.stringify(state),
+      )
+    }
+    db.exec('COMMIT')
+    return { status: 'draft' as const }
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
+  }
+}
 export function saveState(rev: number, state: PayrollState) {
   const db = database()
   db.exec('BEGIN IMMEDIATE')
@@ -199,17 +278,38 @@ export function saveState(rev: number, state: PayrollState) {
     const previousLengths = new Map(
       old.state.batches.map((b) => [b.month, b.versions.length]),
     )
+    let skipped = false
+    state = {
+      ...state,
+      batches: state.batches.map((b) => ({ ...b, versions: [...b.versions] })),
+    }
     for (const batch of state.batches) {
-      if (
-        batch.versions
-          .slice(previousLengths.get(batch.month) ?? 0)
-          .some((v) =>
-            v.slips.some((s) => s.status === 'sent' || s.status === 'signed'),
-          )
-      )
-        throw new ORPCError('BAD_REQUEST', {
-          message: '新版工资条不能继承推送或签收状态。',
+      const previous = previousLengths.get(batch.month) ?? 0
+      const additions = batch.versions.splice(previous)
+      for (const v of additions) {
+        if (v.slips.some((s) => s.status !== 'draft'))
+          throw new ORPCError('BAD_REQUEST', {
+            message: '新版工资条不能继承推送或签收状态。',
+          })
+        const entries = currentSlips(batch)
+        const slips = v.slips.filter((row) => {
+          const existing = entries.get(row.id)
+          return !existing || !samePay(existing.row, row)
         })
+        if (!slips.length) {
+          skipped = true
+          continue
+        }
+        if (v.number !== batch.versions.length + 1)
+          throw new ORPCError('BAD_REQUEST', {
+            message: '工资条版本号不连续。',
+          })
+        batch.versions.push({ ...v, partial: true, slips })
+      }
+    }
+    if (skipped && isDeepStrictEqual(old.state, state)) {
+      db.exec('COMMIT')
+      return { rev }
     }
     db.prepare('UPDATE state SET rev=?,value=? WHERE id=1').run(
       rev + 1,

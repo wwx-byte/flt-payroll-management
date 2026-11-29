@@ -1,3 +1,4 @@
+import { currentSlips } from '../api/slip-versions.ts'
 import { randomUUID } from 'node:crypto'
 import { ORPCError } from '@orpc/server'
 import { database, readState } from './store.ts'
@@ -73,18 +74,6 @@ export async function pushNotice(input: {
       message: '请配置企业 CorpId 和员工可访问的 HTTP 或 HTTPS 确认页地址。',
     })
   const accessToken = await appToken()
-  const { state } = readState()
-  const employee = state.employees.find((e) => e.id === employeeId)
-  const latest = state.batches.find((b) => b.month === month)?.versions.at(-1)
-  if (
-    !employee ||
-    employee.dingUserId !== expectedUserId ||
-    latest?.number !== version ||
-    !latest.slips.some((s) => s.id === employeeId)
-  )
-    throw new ORPCError('CONFLICT', {
-      message: '收件人或工资条版本已变化，请刷新核对。',
-    })
   const db = database(),
     key = [month, version, employeeId]
   // Reserve before sending: a timeout or crash can occur after DingTalk accepted the request.
@@ -92,29 +81,54 @@ export async function pushNotice(input: {
   const now = Date.now(),
     lease = now + 60000
   let receiptUrl = origin + '/receipt/' + receiptId
-  if (input.reminder) {
-    const prior = db
-      .prepare(`UPDATE ding_notice SET sendingUntil=?, receiptUrl=COALESCE(receiptUrl, ? || '/receipt/' || receiptId)
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    const { state } = readState()
+    const employee = state.employees.find((e) => e.id === employeeId)
+    const entry = currentSlips(
+      state.batches.find((b) => b.month === month),
+    ).get(employeeId)
+    if (
+      !employee ||
+      employee.dingUserId !== expectedUserId ||
+      entry?.version.number !== version
+    )
+      throw new ORPCError('CONFLICT', {
+        message: '收件人或工资条版本已变化，请刷新核对。',
+      })
+    if (entry.row.status === 'signed')
+      throw new ORPCError('CONFLICT', {
+        message: '工资条已确认，无法再次提醒或推送。',
+      })
+    if (input.reminder) {
+      const prior = db
+        .prepare(`UPDATE ding_notice SET sendingUntil=?, receiptUrl=COALESCE(receiptUrl, ? || '/receipt/' || receiptId)
       WHERE month=? AND version=? AND employeeId=? AND recipient=? AND confirmedAt IS NULL AND receiptId IS NOT NULL
       AND status IN ('accepted','unknown') AND sendingUntil<=? RETURNING receiptUrl`)
-      .get(lease, origin, ...key, expectedUserId, now)
-    if (!prior)
-      throw new ORPCError('CONFLICT', {
-        message: '无法再次提醒：请刷新核对确认状态、收件人或正在发送的通知。',
-      })
-    receiptUrl = String(prior.receiptUrl)
-  } else {
-    const reserved = db
-      .prepare(`INSERT INTO ding_notice(month,version,employeeId,recipient,status,receiptId,receiptUrl,sendingUntil)
+        .get(lease, origin, ...key, expectedUserId, now)
+      if (!prior)
+        throw new ORPCError('CONFLICT', {
+          message: '无法再次提醒：请刷新核对确认状态、收件人或正在发送的通知。',
+        })
+      receiptUrl = String(prior.receiptUrl)
+    } else {
+      const reserved = db
+        .prepare(`INSERT INTO ding_notice(month,version,employeeId,recipient,status,receiptId,receiptUrl,sendingUntil)
       VALUES(?,?,?,?,'unknown',?,?,?) ON CONFLICT(month,version,employeeId) DO UPDATE SET recipient=excluded.recipient,
       receiptId=excluded.receiptId,receiptUrl=excluded.receiptUrl,sendingUntil=excluded.sendingUntil,status='unknown'
-      WHERE ding_notice.confirmedAt IS NULL AND ding_notice.status IN ('failed','legacy')`)
-      .run(...key, expectedUserId, receiptId, receiptUrl, lease)
-    if (!reserved.changes)
-      throw new ORPCError('CONFLICT', {
-        message: '该通知已提交，请刷新后查看。',
-      })
+      WHERE ding_notice.confirmedAt IS NULL AND ding_notice.status IN ('failed','legacy','withdrawn')`)
+        .run(...key, expectedUserId, receiptId, receiptUrl, lease)
+      if (!reserved.changes)
+        throw new ORPCError('CONFLICT', {
+          message: '该通知已提交，请刷新后查看。',
+        })
+    }
+    db.exec('COMMIT')
+  } catch (error) {
+    db.exec('ROLLBACK')
+    throw error
   }
+  const [year, monthNumber] = month.split('-').map(Number)
   let status = 'unknown',
     task = null
   try {
@@ -128,12 +142,10 @@ export async function pushNotice(input: {
         msg: {
           msgtype: 'action_card',
           action_card: {
-            title: input.reminder ? '工资条确认提醒' : '工资条通知',
+            title: `${year}年${monthNumber}月工资条`,
             single_title: '查看并确认',
             single_url: receiptUrl,
-            markdown: input.reminder
-              ? `您的 ${month} ${version > 1 ? `第 ${version} 版` : ''}工资条尚未确认，请核对后确认收悉。`
-              : `您 ${month.slice(0, 4)} 年 ${Number(month.slice(5))} 月的工资条${version === 1 ? '已生成' : `已更新至第 ${version} 版`}。请核对本期工资明细后确认收悉。`,
+            markdown: `您 ${year} 年 ${monthNumber} 月的工资条已发放，请核对并确认。`,
           },
         },
       },
@@ -151,12 +163,12 @@ export async function pushNotice(input: {
   if (input.reminder && status !== 'accepted') {
     // A rejected reminder must not invalidate the employee's earlier card.
     db.prepare(
-      'UPDATE ding_notice SET sendingUntil=0 WHERE month=? AND version=? AND employeeId=? AND sendingUntil=?',
-    ).run(...key, lease)
+      'UPDATE ding_notice SET sendingUntil=0 WHERE month=? AND version=? AND employeeId=? AND sendingUntil=? AND receiptUrl=?',
+    ).run(...key, lease, receiptUrl)
   } else {
     db.prepare(
-      'UPDATE ding_notice SET status=?,task=?,sendingUntil=0 WHERE month=? AND version=? AND employeeId=? AND sendingUntil=?',
-    ).run(status, task, ...key, lease)
+      'UPDATE ding_notice SET status=?,task=?,sendingUntil=0 WHERE month=? AND version=? AND employeeId=? AND sendingUntil=? AND receiptUrl=?',
+    ).run(status, task, ...key, lease, receiptUrl)
   }
   return { status }
 }

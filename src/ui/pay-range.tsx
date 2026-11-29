@@ -1,7 +1,8 @@
+import { FormError } from './form-error'
 import Select from '@lobehub/ui/es/Select/index'
 import { Button as LobeButton } from '@lobehub/ui/es/Button/index'
-import { Input } from '@lobehub/ui/es/Input/index'
-import { useState, useRef } from 'react'
+import { InputNumber } from '@lobehub/ui/es/Input/index'
+import { useState, useRef, useCallback } from 'react'
 import type { Employee } from '../api/contract'
 import { useWorkspace } from './context'
 import { MonthPicker, Badge, Table, Totals } from './components'
@@ -17,18 +18,23 @@ export function PayRange({ employee }: { employee: Employee }) {
   const [[first, last], setRange] = useState([start, end])
   const [edit, setEdit] = useState<{
       month: string
-      inputsValid: boolean
+      version?: number
       field: string
-      gross: string
-      withheld: string
+      gross: number | null
+      withheld: number | null
     } | null>(null),
     [message, setMessage] = useState(''),
     [busy, setBusy] = useState(false)
+  const focusAmount = useCallback(
+    (input: HTMLInputElement | null) => input?.focus(),
+    [],
+  )
   const output = useRef<HTMLDivElement>(null)
   function report(first: string, last: string) {
     const rows = periods(state, first, last).map((p) => ({
-      ...p,
-      slip: p.version?.slips.find((s) => s.id === employee.id),
+      month: p.month,
+      version: p.version?.entries.get(employee.id)?.version,
+      slip: p.version?.entries.get(employee.id)?.row,
     }))
     const saved = rows.flatMap((r) => (r.slip ? [r.slip] : []))
     const totals = saved.length
@@ -109,11 +115,14 @@ export function PayRange({ employee }: { employee: Employee }) {
         ?.focus(),
     )
   }
-  const gross = PayrollImport.cents(edit?.gross || ''),
-    withheld = PayrollImport.cents(edit?.withheld || ''),
+  const gross = PayrollImport.cents(String(edit?.gross)),
+    withheld = PayrollImport.cents(String(edit?.withheld)),
     net = gross - withheld
   const valid =
-    [gross, withheld, net].every(Number.isSafeInteger) && edit?.inputsValid
+    [gross, withheld, net].every(Number.isSafeInteger) &&
+    [edit?.gross, edit?.withheld].every((amount) =>
+      /^-?\d+(\.\d{1,2})?$/.test(String(amount)),
+    )
   return (
     <>
       <p className={c('muted')}>
@@ -134,6 +143,7 @@ export function PayRange({ employee }: { employee: Employee }) {
           统计范围
           <Select
             name="mode"
+            placeholder="请选择统计范围"
             aria-label="统计范围"
             value={mode}
             disabled={!!edit}
@@ -171,7 +181,7 @@ export function PayRange({ employee }: { employee: Employee }) {
       </form>
       <div ref={output} id="pay-range-result" aria-live="polite">
         {first > last ? (
-          <p className={c('statusline error')}>起始月份不能晚于结束月份。</p>
+          <FormError message="起始月份不能晚于结束月份。" />
         ) : (
           <>
             <h3>
@@ -189,7 +199,13 @@ export function PayRange({ employee }: { employee: Employee }) {
             )}
             <Table
               scrollable={false}
-              headers={['工资所属月', '应发', '应发后扣款', '实发', '工资条']}
+              headers={[
+                '工资所属月',
+                '应发',
+                '应发后扣款',
+                '实发',
+                { title: '工资条', align: 'center' },
+              ]}
               rows={rows.map(({ month: m, slip, version }) => {
                 const editing = edit?.month === m
                 return [
@@ -206,8 +222,15 @@ export function PayRange({ employee }: { employee: Employee }) {
                                 setMessage('请输入有效金额，最多两位小数。')
                                 return
                               }
+                              if (version?.number !== edit.version) {
+                                setMessage(
+                                  '该月工资条已更新，请取消后重新编辑。',
+                                )
+                                return
+                              }
                               if (
-                                gross === slip?.gross &&
+                                slip &&
+                                gross === slip.gross &&
                                 withheld === slip.withheld
                               ) {
                                 finish()
@@ -239,38 +262,39 @@ export function PayRange({ employee }: { employee: Employee }) {
                             取消
                           </LobeButton>
                         </div>
-                        <p className={c('pay-edit-error')} role="alert">
-                          {message}
-                        </p>
+                        <FormError message={message} />
                       </>
                     )}
                   </>,
                   ...(['gross', 'withheld'] as const).map((k, i) =>
-                    !slip ? (
+                    editing ? (
+                      <>
+                        <label hidden htmlFor={'pay-range-' + k}>
+                          {(i ? '应发后扣款' : '应发') + '（元）'}
+                        </label>
+                        <InputNumber
+                          id={'pay-range-' + k}
+                          placeholder="输入金额"
+                          className={c('pay-edit-amount')}
+                          step={0.01}
+                          format={{
+                            minimumFractionDigits: 2,
+                            maximumFractionDigits: 20,
+                            useGrouping: false,
+                          }}
+                          aria-required
+                          disabled={busy}
+                          ref={edit.field === k ? focusAmount : undefined}
+                          name={k}
+                          value={edit[k]}
+                          onChange={(amount) => {
+                            setEdit({ ...edit, [k]: amount })
+                            setMessage('')
+                          }}
+                        />
+                      </>
+                    ) : !slip && k === 'withheld' ? (
                       '—'
-                    ) : editing ? (
-                      <Input
-                        key={k}
-                        className={c('pay-edit-amount')}
-                        type="number"
-                        step="0.01"
-                        required
-                        disabled={busy}
-                        autoFocus={edit.field === k}
-                        name={k}
-                        aria-label={(i ? '应发后扣款' : '应发') + '（元）'}
-                        value={edit[k]}
-                        onChange={(e) => {
-                          setEdit({
-                            ...edit,
-                            [k]: e.target.value,
-                            inputsValid: !e.currentTarget
-                              .closest('tr')
-                              ?.querySelector('input:invalid'),
-                          })
-                          setMessage('')
-                        }}
-                      />
                     ) : (
                       <LobeButton
                         key={k}
@@ -283,20 +307,19 @@ export function PayRange({ employee }: { employee: Employee }) {
                           ' ' +
                           (i ? '应发后扣款' : '应发') +
                           ' ' +
-                          money(slip[k]) +
-                          '，点击编辑'
+                          (slip ? money(slip[k]) + '，点击编辑' : '，点击补录')
                         }
                         onClick={() =>
                           setEdit({
-                            inputsValid: true,
                             month: m,
+                            version: version?.number,
                             field: k,
-                            gross: (slip.gross / 100).toFixed(2),
-                            withheld: (slip.withheld / 100).toFixed(2),
+                            gross: slip ? slip.gross / 100 : null,
+                            withheld: slip ? slip.withheld / 100 : 0,
                           })
                         }
                       >
-                        {money(slip[k])}
+                        {slip ? money(slip[k]) : '补录'}
                       </LobeButton>
                     ),
                   ),

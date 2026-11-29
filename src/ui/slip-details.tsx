@@ -1,3 +1,4 @@
+import { Alert } from '@lobehub/ui/es/Alert/index'
 import type { SlipDetailsData } from '../server/receipt'
 import { Totals } from './components'
 import { classes as c } from './styles'
@@ -9,7 +10,8 @@ export function SlipDetails({
   current,
   row,
   showMonth = true,
-}: SlipDetailsData & { showMonth?: boolean }) {
+  confirmed = false,
+}: SlipDetailsData & { showMonth?: boolean; confirmed?: boolean }) {
   const groups = PayrollImport.groupDetails(row.details)
   const correction = row.correction
   return (
@@ -22,6 +24,15 @@ export function SlipDetails({
       </p>
       {row.sourceEmployeeId && (
         <p className={c('muted')}>原表工号 {row.sourceEmployeeId}</p>
+      )}
+      {confirmed && (
+        <Alert
+          role="status"
+          type="success"
+          variant="soft"
+          showIcon
+          title="已核实并确认"
+        />
       )}
       <Totals row={row} />
       {correction?.reason && (

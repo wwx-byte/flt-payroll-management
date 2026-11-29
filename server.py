@@ -167,7 +167,7 @@ class Handler(BaseHTTPRequestHandler):
                         raise ValueError("已保存的工资条版本必须保留。")
                 lengths = {b["month"]: len(b["versions"]) for b in current["batches"]}
                 for batch in next_state["batches"]:
-                    if any(s["status"] in ("sent", "signed") for v in batch["versions"][lengths.get(batch["month"], 0):] for s in v["slips"]):
+                    if any(s["status"] != "draft" for v in batch["versions"][lengths.get(batch["month"], 0):] for s in v["slips"]):
                         raise ValueError("新版工资条不能继承推送或签收状态。")
                 store(con, rev, next_state)
                 con.commit()

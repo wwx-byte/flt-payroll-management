@@ -5,7 +5,8 @@ import {
 import Select from '@lobehub/ui/es/Select/index'
 import { Button as LobeButton } from '@lobehub/ui/es/Button/index'
 import { Input } from '@lobehub/ui/es/Input/index'
-import { useState, type FormEvent } from 'react'
+import { useState } from 'react'
+import { Form, useForm } from '@lobehub/ui/form'
 import { dingUserId, type Employee, type Standard } from '../api/contract'
 import { useWorkspace } from './context'
 import { Link, Table } from './components'
@@ -88,189 +89,196 @@ export function History({ employee }: { employee: Employee }) {
   )
 }
 export function EmployeeForm({ employee }: { employee?: Employee }) {
-  const { state, save, show, notify } = useWorkspace(),
-    [error, setError] = useState('')
-  const [date, setDate] = useState('')
-  async function submit(event: FormEvent<HTMLFormElement>) {
-    event.preventDefault()
-    const data = new FormData(event.currentTarget),
-      read = (key: string) => String(data.get(key) ?? '').trim()
-    const next = structuredClone(state)
-    if (!employee) {
-      const id = read('id'),
-        name = read('name'),
-        dept = read('dept')
-      if (!id || !name || !dept) {
-        setError('工号、姓名和部门均为必填。')
-        return
+  const { state, save, show, notify } = useWorkspace()
+  const form = useForm({
+    initialValues: {
+      id: '',
+      name: '',
+      dept: '',
+      date: null as string | null,
+      type: '试用期' as Standard['type'],
+      amount: '',
+      note: '',
+    },
+    async onSubmit(values) {
+      const next = structuredClone(state)
+      if (employee) {
+        const { date, type, amount, note } = values
+        if (!date) return
+        const history = next.employees.find(
+          (e) => e.id === employee.id,
+        )!.history
+        const index = history.findIndex((r) => r.date && r.date > date)
+        history.splice(index < 0 ? history.length : index, 0, {
+          date,
+          type,
+          amount: PayrollImport.cents(amount),
+          note: note.trim(),
+        })
+        if (await save(next)) {
+          show({ kind: 'history', id: employee.id })
+          notify('薪资记录已保存。')
+        }
+      } else {
+        next.employees.push({
+          id: values.id.trim(),
+          name: values.name.trim(),
+          dept: values.dept.trim(),
+          history: [],
+        })
+        if (await save(next)) {
+          show(null)
+          notify('员工档案已创建。')
+        }
       }
-      if (next.employees.some((e) => e.id === id)) {
-        setError('工号已存在。')
-        return
-      }
-      next.employees.push({ id, name, dept, history: [] })
-      if (await save(next)) {
-        show(null)
-        notify('员工档案已创建。')
-      }
-      return
-    }
-    const history = next.employees.find((e) => e.id === employee.id)!.history,
-      type = read('type') as Standard['type']
-    if (!date) {
-      setError('请选择生效日期。')
-      return
-    }
-    const amount = PayrollImport.cents(read('amount'))
-    if (!Number.isSafeInteger(amount)) {
-      setError('请输入有效的月薪金额。')
-      return
-    }
-    if (history.some((r) => r.date === date && r.type === type)) {
-      setError('该生效日期和类型下已经有薪资记录。')
-      return
-    }
-    const index = history.findIndex((r) => r.date && r.date > date)
-    history.splice(index < 0 ? history.length : index, 0, {
-      date,
-      type,
-      amount,
-      note: read('note'),
-    })
-    if (await save(next)) {
-      show({ kind: 'history', id: employee.id })
-      notify('薪资记录已保存。')
-    }
-  }
+    },
+  })
   return (
-    <form id="edit-form" onSubmit={submit}>
-      <div className={c('form-grid')}>
-        {employee ? (
-          <>
-            <label>
-              生效类型
-              <Select
-                name="type"
-                aria-label="生效类型"
-                defaultValue="试用期"
-                options={['试用期', '转正', '调薪'].map((value) => ({
-                  value,
-                  label: value,
-                }))}
-              />
-            </label>
-            <label>
-              生效日期
-              <DatePicker
-                locale={datePickerLocaleZhCN}
-                format="YYYY-MM-DD"
-                value={date || null}
-                aria-required="true"
-                onChange={(_, value) => setDate(value ?? '')}
-                getPopupContainer={(node) =>
-                  node.closest<HTMLElement>('[role="dialog"]') ?? document.body
-                }
-              />
-            </label>
-            <label>
-              月薪（元）
+    <Form form={form} id="edit-form" layout="vertical">
+      {employee ? (
+        <>
+          <Form.Field name="type" label="生效类型">
+            <Select
+              aria-label="生效类型"
+              placeholder="请选择生效类型"
+              options={['试用期', '转正', '调薪'].map((value) => ({
+                value,
+                label: value,
+              }))}
+            />
+          </Form.Field>
+          <Form.Field
+            name="date"
+            label="生效日期"
+            required="请选择生效日期。"
+            getValue={(_, date) => date || null}
+            deps={['type']}
+            validate={(date, values) =>
+              employee.history.some(
+                (r) => r.date === date && r.type === values.type,
+              )
+                ? '该生效日期和类型下已经有薪资记录。'
+                : undefined
+            }
+          >
+            <DatePicker
+              aria-label="生效日期"
+              locale={datePickerLocaleZhCN}
+              format="YYYY-MM-DD"
+              placeholder="请选择生效日期"
+              getPopupContainer={(node) =>
+                node.closest<HTMLElement>('[role="dialog"]') ?? document.body
+              }
+            />
+          </Form.Field>
+          <Form.Field
+            name="amount"
+            label="月薪（元）"
+            validate={(value) =>
+              /^\d+(?:\.\d{1,2})?$/.test(value) && Number(value) <= 100000000
+                ? undefined
+                : '请输入 0 至 1 亿元的月薪，最多两位小数。'
+            }
+          >
+            <Input
+              aria-required
+              inputMode="decimal"
+              placeholder="输入月薪金额"
+            />
+          </Form.Field>
+          <Form.Field name="note" label="备注">
+            <Input placeholder="输入备注（选填）" maxLength={200} />
+          </Form.Field>
+        </>
+      ) : (
+        <>
+          {(
+            [
+              ['id', '工号', 40],
+              ['name', '姓名', 60],
+              ['dept', '部门', 60],
+            ] as const
+          ).map(([key, label, max]) => (
+            <Form.Field
+              key={key}
+              name={key}
+              label={label}
+              validate={(value) => {
+                if (!value.trim()) return '请输入' + label + '。'
+                if (
+                  key === 'id' &&
+                  state.employees.some((e) => e.id === value.trim())
+                )
+                  return '工号已存在。'
+              }}
+            >
               <Input
-                name="amount"
-                type="number"
-                min="0"
-                max="100000000"
-                step="0.01"
-                required
+                aria-required
+                placeholder={'输入' + label}
+                maxLength={max}
               />
-            </label>
-            <label>
-              备注
-              <Input name="note" maxLength={200} />
-            </label>
-          </>
-        ) : (
-          <>
-            <label>
-              工号
-              <Input name="id" required maxLength={40} />
-            </label>
-            <label>
-              姓名
-              <Input name="name" required maxLength={60} />
-            </label>
-            <label>
-              部门
-              <Input name="dept" required maxLength={60} />
-            </label>
-          </>
-        )}
-      </div>
-      <p id="form-error" className={c('muted')} role="alert">
-        {error}
-      </p>
+            </Form.Field>
+          ))}
+        </>
+      )}
       <LobeButton htmlType="submit" type="primary">
         保存
       </LobeButton>
-    </form>
+    </Form>
   )
 }
 
 export function DingUserForm({ employee }: { employee: Employee }) {
   const { state, save, show, notify } = useWorkspace()
-  const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const form = useForm({
+    initialValues: { dingUserId: employee.dingUserId || '' },
+    async onSubmit(values) {
+      if (busy) return
+      const value = values.dingUserId.trim()
+      if (value === (employee.dingUserId || '')) {
+        show(null)
+        return
+      }
+      const next = structuredClone(state)
+      const target = next.employees.find((other) => other.id === employee.id)!
+      if (value) target.dingUserId = value
+      else delete target.dingUserId
+      setBusy(true)
+      if (await save(next)) {
+        show(null)
+        notify('钉钉绑定已更新。')
+      }
+      setBusy(false)
+    },
+  })
   return (
-    <form
-      className={c('form-grid')}
-      onSubmit={async (event) => {
-        event.preventDefault()
-        if (busy) return
-        const value = String(
-          new FormData(event.currentTarget).get('dingUserId') ?? '',
-        ).trim()
-        if (value === (employee.dingUserId || '')) {
-          show(null)
-          return
-        }
-        if (
-          value &&
-          (!dingUserId.safeParse(value).success ||
-            state.employees.some(
-              (other) => other.id !== employee.id && other.dingUserId === value,
-            ))
-        ) {
-          setError('userId 格式无效或已绑定其他员工。')
-          return
-        }
-        const next = structuredClone(state)
-        const target = next.employees.find((other) => other.id === employee.id)!
-        if (value) target.dingUserId = value
-        else delete target.dingUserId
-        setBusy(true)
-        if (await save(next)) {
-          show(null)
-          notify('钉钉绑定已更新。')
-        }
-        setBusy(false)
-      }}
-    >
+    <Form layout="vertical" form={form}>
       <p>
         {employee.name} · {employee.id}
       </p>
-      <label>
-        钉钉 userId
-        <Input
-          name="dingUserId"
-          defaultValue={employee.dingUserId || ''}
-          disabled={busy}
-          autoFocus
-        />
-      </label>
-      <p className={c('muted')}>留空解除绑定</p>
-      {error && <p role="alert">{error}</p>}
+      <Form.Field
+        name="dingUserId"
+        label="钉钉 userId"
+        extra="留空解除绑定"
+        validate={(input) => {
+          const value = input.trim()
+          if (
+            value &&
+            (!dingUserId.safeParse(value).success ||
+              state.employees.some(
+                (other) =>
+                  other.id !== employee.id && other.dingUserId === value,
+              ))
+          )
+            return 'userId 格式无效或已绑定其他员工。'
+        }}
+      >
+        <Input placeholder="输入钉钉 userId" disabled={busy} autoFocus />
+      </Form.Field>
       <LobeButton htmlType="submit" type="primary" loading={busy}>
         保存
       </LobeButton>
-    </form>
+    </Form>
   )
 }

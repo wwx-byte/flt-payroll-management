@@ -9,7 +9,7 @@ const pages = {
   home:["薪酬总览","▦"], employees:["员工薪资档案","♙"], ledger:["月度薪资台账","▤"],
   delivery:["工资条","✎"], analysis:["薪酬分析","▥"]
 };
-const statuses = {draft:"待发放",sent:"待签收",signed:"已签收",archived:"已更正",historical:"历史导入"};
+const statuses = {draft:"待发放",sent:"待确认",signed:"已确认",archived:"已更正"};
 const key = "payroll-workbench-v1";
 const production = document.body?.dataset.mode==="production";
 let revision, saving=false;
@@ -99,7 +99,16 @@ async function commit(next) {
   return true;
 }
 const batchFor = (value=month) => state.batches.find(batch=>batch.month===value);
-const current = (value=month) => batchFor(value)?.versions.at(-1);
+function effectiveBatch(batch) {
+  if (!batch) return;
+  const owners = new Map(), rows = new Map();
+  for (const version of batch.versions) {
+    if (!version.partial) {owners.clear();rows.clear()}
+    for (const row of version.slips) {owners.set(row.id,version);rows.set(row.id,row)}
+  }
+  return {...batch.versions.at(-1),owners,slips:[...rows.values()]};
+}
+const current = (value=month) => effectiveBatch(batchFor(value));
 const slips = () => current()?.slips ?? [];
 const sum = (rows,field) => rows.reduce((total,row)=>total+row[field],0);
 const counts = rows => Object.fromEntries(["draft","sent","signed"].map(status=>[status, rows.filter(r=>r.status===status).length]));
@@ -115,7 +124,7 @@ function payrollMonths(start,end) {
 function employeePayRange(employeeId, start, end) {
   return payrollMonths(start,end).map(({month,version})=>{
     const slip = version?.slips.find(row=>row.id===employeeId);
-    return {month,slip,version:slip ? version.number : null};
+    return {month,slip,version:slip ? version.owners.get(employeeId).number : null};
   });
 }
 const button = (label, action, primary=false, extra="") => '<button type="button" class="btn '+(primary?"primary":"")+'" data-action="'+action+'" '+extra+'>'+label+'</button>';
@@ -169,9 +178,9 @@ function dashboard() {
   const change = current() && prevGross > 0 ? ((gross-prevGross)/prevGross*100).toFixed(1)+"%" : "—";
   const cards = '<div class="cards">'+kpi("¥","应发薪资",money(gross),"环比 "+change)+kpi("¥","实发薪资",money(net),"扣款合计 "+money(sum(rows,"withheld")))+
     kpi("♙","发薪人数",rows.length+" 人","人均应发 "+(rows.length?money(Math.round(gross/rows.length)):"—"))+
-    kpi("✓","签收进度",c.signed+" / "+(c.signed+c.sent),"待签收 "+c.sent+" 人 · 待发放 "+c.draft+" 人")+'</div>';
+    kpi("✓","确认进度",c.signed+" / "+(c.signed+c.sent),"待确认 "+c.sent+" 人 · 待发放 "+c.draft+" 人")+'</div>';
   const data = panel("工资条发放进度",period(month),payTable(rows.slice(0,6),true),button("管理发放","goto-delivery"));
-  return head("薪酬总览","查看月度发薪数据、工资条进度和员工签收情况。",selector()+button("导入工资表","import",true))+cards+charts(ordered)+data;
+  return head("薪酬总览","查看月度发薪数据、工资条进度和员工确认情况。",selector()+button("导入工资表","import",true))+cards+charts(ordered)+data;
 }
 function analysisBounds() {
   const zeroBased = Number(month.slice(5))-1;
@@ -200,7 +209,7 @@ function analysisPage() {
   const cards = '<div class="cards">'+kpi("¥","应发合计",rows.length?money(gross):"—","按所选区间汇总")+
     kpi("¥","实发合计",rows.length?money(net):"—","应发后扣款 "+(rows.length?money(sum(rows,"withheld")):"—"))+
     kpi("♙","涉及员工",new Set(rows.map(row=>row.id)).size+" 人","工资条共 "+rows.length+" 条")+
-    kpi("✓","签收进度",c.signed+" / "+(c.signed+c.sent),"待签收 "+c.sent+" 条 · 待发放 "+c.draft+" 条")+'</div>';
+    kpi("✓","确认进度",c.signed+" / "+(c.signed+c.sent),"待确认 "+c.sent+" 条 · 待发放 "+c.draft+" 条")+'</div>';
   const departments = table(["部门","涉及员工","应发薪资","应发后扣款","实发薪资","平均每人每月应发"],ordered.map(([name,d])=>[
     html(name),d.employees.size,money(d.gross),money(d.withheld),money(d.net),money(Math.round(d.gross/d.slipCount))
   ]),"所选区间暂无部门记录");
@@ -216,7 +225,7 @@ function payTable(rows, delivery, version=current(), fallback) {
     const index = version.slips.indexOf(row);
     const department=delivery?html(row.dept):departmentButton(row,index,"edit-payslip-dept");
     return [html(row.name),html(row.id),department,money(row.gross),money(row.withheld),money(row.net),badge(row.status),
-      link(row.status==="signed"?"查看明细与签名":"查看工资明细","slip",index)+(!production && delivery && row.status==="sent"?'　'+link("模拟员工签收","sign",index):"")];
+      link(row.status==="signed" && row.signature?"查看明细与签名":"查看工资明细","slip",index)+(!production && delivery && row.status==="sent"?'　'+link("模拟员工签收","sign",index):"")];
   }),fallback);
 }
 function payslipResults(delivery) {
@@ -228,10 +237,9 @@ function payslipResults(delivery) {
 }
 function ledger(delivery) {
   const rows = slips(), v=current(), c=counts(rows);
-  const historyCount = rows.filter(row=>row.status==="historical").length;
-  const stats = delivery ? '待发放 '+c.draft+' 人　·　待签收 '+c.sent+' 人　·　已签收 '+c.signed+' 人'+(historyCount?'　·　历史导入 '+historyCount+' 人':"") :
+  const stats = delivery ? '待发放 '+c.draft+' 人　·　待确认 '+c.sent+' 人　·　已确认 '+c.signed+' 人' :
     (v ? (v.number>1?'第 '+v.number+' 版　·　':'')+rows.length+' 人　·　应发 '+money(sum(rows,"gross"))+'　·　实发 '+money(sum(rows,"net")) : period(month));
-  const filterBox = '<label><span class="sr">签收状态</span><select id="status-filter">'+[["","全部状态"],...Object.entries(statuses).filter(([value])=>value!=="archived" && (value!=="historical" || production))].map(([value,label])=>'<option value="'+value+'" '+(filter===value?"selected":"")+'>'+label+'</option>').join("")+'</select></label>';
+  const filterBox = '<label><span class="sr">确认状态</span><select id="status-filter">'+[["","全部状态"],...Object.entries(statuses).filter(([value])=>value!=="archived")].map(([value,label])=>'<option value="'+value+'" '+(filter===value?"selected":"")+'>'+label+'</option>').join("")+'</select></label>';
   return head(delivery?"工资条":"月度薪资台账",delivery?"查看发放进度、预览手机签字页，并查阅员工手写签名。":"核对每位员工的应发、扣款及实发明细。",selector()+
     (delivery?(production?"":button("模拟批量发放","send",true,c.draft?"":"disabled")):button("导入工资表","import",true)))+
     (delivery?'<p class="statusline">'+(production?"历史导入保留工资条金额，钉钉推送与员工签收待接入。":"演示模式下，发放操作更新本机状态，员工签收可在此模拟。")+'</p>':"")+
@@ -317,12 +325,17 @@ function slipDetails(row) {
 function preview(version, index, mode) {
   const row = version.slips[index];
   if (!row) return;
-  const archived=version!==current();
+  version=version.owners?.get(row.id) ?? version;
+  const archived=version!==current().owners.get(row.id);
   const header = '<p class="muted">'+period(month)+(version.number>1?' · 第 '+version.number+' 版':'')+(archived?' · 历史版本':'')+' · '+html(row.name)+' / '+html(row.id)+' · '+html(row.dept)+'</p>'+
     (row.sourceEmployeeId?'<p class="muted">原表工号 '+html(row.sourceEmployeeId)+'</p>':"");
   const summary = header+slipDetails(row);
   const meta = row.sentAt?'<p class="muted">模拟发放时间 '+dateTime(row.sentAt)+'</p>':"";
   if (row.status==="signed") {
+    if (!row.signature) {
+      dialog("工资明细",summary+meta);
+      return;
+    }
     const safe = /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(row.signature.image) ? row.signature.image : "";
     dialog("签收详情",summary+'<hr><h3>员工手写签名</h3><img class="saved-signature" alt="手写签名" src="'+safe+'"><p class="muted">提交时间 '+dateTime(row.signature.at)+'</p>'+meta);
     return;
@@ -362,9 +375,9 @@ function preview(version, index, mode) {
     hasStroke=false; submit.disabled=true;
   };
   submit.onclick = async () => {
-    if (!signing || !hasStroke || current()!==version || row.status!=="sent") return;
+    if (!signing || !hasStroke || current().owners.get(row.id)!==version || row.status!=="sent") return;
     const next=structuredClone(state);
-    const slip=next.batches.find(b=>b.month===month).versions.at(-1).slips[index];
+    const slip=effectiveBatch(next.batches.find(b=>b.month===month)).slips.find(s=>s.id===row.id);
     slip.status="signed";
     slip.signature={image:canvas.toDataURL("image/png"),at:new Date().toISOString()};
     if (await commit(next)) finish("签收已保存，可在后台查看手写签名。");
@@ -399,7 +412,7 @@ function importDialog() {
         const existing=current(picker.value);
         const fresh=found.rows.filter(row=>!state.employees.some(e=>e.id===row.id)).length;
         output.innerHTML='<p class="statusline">工作表 '+html(found.name)+' · '+found.rows.length+' 人 · 待新建档案 '+fresh+' 人<br>应发 '+money(sum(found.rows,"gross"))+' · 扣款 '+money(sum(found.rows,"withheld"))+' · 实发 '+money(sum(found.rows,"net"))+'</p>'+
-          (existing?'<p class="statusline warn">保存后会生成该月新版，历史工资条和签名可继续查阅。新版需重新发放和签收。</p>':"")+
+          (existing?'<p class="statusline warn">仅新增或明细变动的员工进入待发放。</p>':"")+
           table(["姓名","工号","应发","实发"],found.rows.slice(0,5).map(r=>[html(r.name),html(r.id),money(r.gross),money(r.net)]))+
           '<div class="actions signature-actions">'+button("保存至月度台账","accept-import",true)+'</div>';
         output.querySelector('[data-action="accept-import"]').onclick = async () => {
@@ -411,9 +424,16 @@ function importDialog() {
           }
           let batch=next.batches.find(b=>b.month===chosen);
           if (!batch) {batch={month:chosen,versions:[]};next.batches.push(batch)}
-          batch.versions.push({number:batch.versions.length+1,source:file.name,createdAt:new Date().toISOString(),
-            slips:found.rows.map(row=>({...row,status:"draft"}))});
-          if (await commit(next)) {month=chosen;page="ledger";render();finish("已保存 "+found.rows.length+" 条工资条。")}
+          const existing=new Map(effectiveBatch(batch).slips.map(row=>[row.id,row]));
+          const detailsKey=items=>JSON.stringify(items.map(item=>JSON.stringify(item)).sort());
+          const changed=found.rows.filter(row=>{
+            const old=existing.get(row.id);
+            return !old || ["name","dept","gross","withheld","net"].some(k=>old[k]!==row[k]) || detailsKey(old.details)!==detailsKey(row.details);
+          });
+          if (!changed.length) {finish("工资条明细未变动。");return}
+          batch.versions.push({number:batch.versions.length+1,partial:true,source:file.name,createdAt:new Date().toISOString(),
+            slips:changed.map(row=>({...row,status:"draft"}))});
+          if (await commit(next)) {month=chosen;page="ledger";render();finish("已保存 "+changed.length+" 条工资条。")}
         };
       }
       picker.onchange=showResult;
@@ -557,7 +577,7 @@ function payRangeDialog(index) {
       const updated=amounts();
       if (!valid(updated)) {message.textContent="请输入有效金额，最多两位小数。";return}
       if (updated.gross===original.gross && updated.withheld===original.withheld) {finishEdit();return}
-      if (current(editMonth)!==version) {finishEdit();toast("工资条已更新，请重新编辑。");return}
+      if (current(editMonth)?.owners.get(employee.id)!==version?.owners.get(employee.id)) {finishEdit();toast("工资条已更新，请重新编辑。");return}
       const controls=[save,cancel,grossInput,withheldInput];
       controls.forEach(element=>element.disabled=true);
       const saved=await savePaySlipAmounts(employee.id,editMonth,updated);
@@ -655,14 +675,14 @@ function savePaySlipAmounts(employeeId,payrollMonth,amounts) {
 function savePaySlipVersion(employeeId,payrollMonth,source,edit) {
   const next=structuredClone(state);
   const batch=next.batches.find(item=>item.month===payrollMonth);
-  const version=structuredClone(batch.versions.at(-1));
-  const slip=version.slips.find(row=>row.id===employeeId);
+  const version=effectiveBatch(batch).owners.get(employeeId);
+  const slip=structuredClone(version.slips.find(row=>row.id===employeeId));
   const now=new Date().toISOString();
   edit(slip,version.number,now);
-  if (slip.status!=="historical") slip.status="draft";
+  slip.status="draft";
   delete slip.signature;
   delete slip.sentAt;
-  batch.versions.push({number:version.number+1,source:source+" · "+employeeId,createdAt:now,slips:version.slips});
+  batch.versions.push({number:batch.versions.length+1,partial:true,source:source+" · "+employeeId,createdAt:now,slips:[slip]});
   return commit(next);
 }
 function addEmployee() {
@@ -690,12 +710,12 @@ function addHistory(index) {
 function versions() {
   const batch=batchFor();
   dialog("历史工资条版本",table(["版本","保存时间","来源","操作"],batch.versions.map((v,i)=>[
-    v.number>1?"第 "+v.number+" 版":"—",dateTime(v.createdAt),html(v.source),link("查看员工工资条","version",i)
+    v.number>1?"第 "+v.number+" 版":"—",dateTime(v.createdAt),(v.sourceType==="historical"?"历史导入 · ":"")+html(v.source),link("查看员工工资条","version",i)
   ])));
 }
 function viewVersion(i) {
   const v=batchFor().versions[i];
-  dialog((v.number>1?"第 "+v.number+" 版 · ":"")+"工资条",table(["员工","工号","实发合计","签收情况","操作"],v.slips.map((r,index)=>[
+  dialog((v.number>1?"第 "+v.number+" 版 · ":"")+"工资条",table(["员工","工号","实发合计","确认情况","操作"],v.slips.map((r,index)=>[
     html(r.name),html(r.id),money(r.net),badge(r.status),'<button type="button" class="link" data-action="archived-slip" data-index="'+index+'" data-version="'+i+'">查看详情</button>'
   ])));
 }
@@ -704,7 +724,7 @@ function sendDialog() {
   const pending=slips().filter(row=>row.status==="draft");
   if (!pending.length) return;
   dialog("确认模拟批量发放",'<p class="statusline">'+period(month)+' · '+pending.length+' 位员工 · 应发 '+money(sum(pending,"gross"))+' · 实发 '+money(sum(pending,"net"))+'</p>'+
-    '<p class="muted">确认后，待发放工资条会进入待签收状态。</p><div class="actions signature-actions">'+button("确认模拟发放","send-confirm",true)+'</div>');
+    '<p class="muted">确认后，待发放工资条会进入待确认状态。</p><div class="actions signature-actions">'+button("确认模拟发放","send-confirm",true)+'</div>');
 }
 const actions={
   close:()=>modal.close(), import:importDialog, send:sendDialog, versions, version:viewVersion,
@@ -726,7 +746,7 @@ const actions={
   "send-confirm":async ()=>{
     if (production) return;
     const next=structuredClone(state);
-    const rows=next.batches.find(b=>b.month===month).versions.at(-1).slips;
+    const rows=effectiveBatch(next.batches.find(b=>b.month===month)).slips;
     const now=new Date().toISOString();
     for (const row of rows) if (row.status==="draft") {row.status="sent";row.sentAt=now}
     if (await commit(next)) finish("模拟发放完成。");

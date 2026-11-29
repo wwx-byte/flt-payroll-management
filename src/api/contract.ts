@@ -46,7 +46,7 @@ const slip = z
     gross: cents,
     withheld: cents,
     net: cents,
-    status: z.enum(['draft', 'historical', 'sent', 'signed']),
+    status: z.enum(['draft', 'sent', 'signed']),
     details,
     sourceEmployeeId: z.string().optional(),
     correction: z
@@ -67,9 +67,11 @@ const slip = z
   })
 
 const version = z.looseObject({
+  partial: z.literal(true).optional(),
   number: z.int().positive(),
   slips: z.array(slip).min(1),
   source: z.string(),
+  sourceType: z.literal('historical').optional(),
   createdAt: z.string(),
 })
 const batch = z.looseObject({ month, versions: z.array(version).min(1) })
@@ -127,6 +129,11 @@ export const contract = {
         }),
       ),
     ),
+  withdraw: operation
+    .errors({ CONFLICT: { status: 409 } })
+    .route({ method: 'POST', path: '/slips/withdraw' })
+    .input(z.object({ month, version: z.int().positive(), employeeId: text }))
+    .output(z.object({ status: z.literal('draft') })),
   push: operation
     .errors({ BAD_REQUEST: { status: 400 }, CONFLICT: { status: 409 } })
     .route({ method: 'POST', path: '/notices' })

@@ -49,6 +49,26 @@ def initialize():
             salt = secrets.token_bytes(16)
             con.execute("INSERT INTO account VALUES (1, ?, ?)", (salt, password_hash(password, salt)))
 
+        con.execute("BEGIN IMMEDIATE")
+        rev, state = read_state(con)
+        changed = False
+        for batch in state["batches"]:
+            for version in batch["versions"]:
+                imported = version.get("checksum") or any(s["status"] == "historical" for s in version["slips"])
+                if imported and version.get("sourceType") != "historical":
+                    version["sourceType"] = "historical"
+                    changed = True
+                for slip in version["slips"]:
+                    if slip["status"] == "historical":
+                        slip["status"] = "signed"
+                        changed = True
+                    elif slip["status"] == "withdrawn":
+                        slip["status"] = "draft"
+                        changed = True
+        if changed:
+            store(con, rev, state)
+        con.commit()
+
 
 def read_state(con):
     rev, raw = con.execute("SELECT rev, value FROM state WHERE id=1").fetchone()
@@ -90,7 +110,7 @@ def validate_state(state):
         if not MONTH.fullmatch(month) or not batch["versions"]:
             raise ValueError("工资条月份或版本无效。")
         for number, version in enumerate(batch["versions"], start=1):
-            if version["number"] != number or not version["slips"]:
+            if version["number"] != number or not version["slips"] or version.get("partial", True) is not True:
                 raise ValueError("工资条版本无效。")
             for slip in unique_items(version["slips"], "id").values():
                 if slip["id"] not in employees or slip["name"] != employees[slip["id"]]["name"]:
@@ -98,7 +118,7 @@ def validate_state(state):
                 values = [slip[key] for key in ("gross", "withheld", "net")]
                 if any(type(value) is not int or abs(value) > 2**53-1 for value in values) or abs(values[0]-values[1]-values[2]) > 1:
                     raise ValueError("工资条金额无法核对。")
-                if slip["status"] not in ("draft", "historical", "sent", "signed"):
+                if slip["status"] not in ("draft", "sent", "signed"):
                     raise ValueError("工资条状态无效。")
                 validate_details(slip["details"])
 

@@ -1,3 +1,4 @@
+import { unavailableMessage } from '../api/receipt-message'
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@lobehub/ui/es/Button/index'
 import type { Signature } from '../api/signature'
@@ -27,10 +28,11 @@ declare global {
   }
 }
 type ReceiptData = SlipDetailsData & {
-  confirmedAt: string | null
+  signed: boolean
 }
 
 export function Receipt({ corpId }: { corpId: string }) {
+  const [unavailable, setUnavailable] = useState(false)
   const [status, setStatus] = useState('正在验证钉钉身份…')
   const [slip, setSlip] = useState<ReceiptData>()
   const [busy, setBusy] = useState(true)
@@ -51,6 +53,11 @@ export function Receipt({ corpId }: { corpId: string }) {
           body: JSON.stringify({ action, code, signature }),
         })
         if (!response.ok) {
+          if (response.status === 410) {
+            setSlip(undefined)
+            setUnavailable(true)
+            return
+          }
           const message = await response.text()
           if (
             action === 'confirm' &&
@@ -102,10 +109,11 @@ export function Receipt({ corpId }: { corpId: string }) {
       script.remove()
     }
   }, [load])
+  if (unavailable) return <ReceiptError message={unavailableMessage} />
   return (
     <ReceiptContent
       slip={slip}
-      signed={!!slip?.confirmedAt}
+      signed={!!slip?.signed}
       status={status}
       busy={busy}
       onSubmit={(signature) => load('confirm', signature)}
@@ -143,17 +151,13 @@ export function ReceiptContent({
     )
   const message =
     status ||
-    (signed
-      ? '已确认收悉'
-      : slip && !slip.current
-        ? '此版本已更新，请从最新通知查看。'
-        : '')
+    (slip && !slip.current && !signed ? '此版本已更新，请从最新通知查看。' : '')
   return (
     <main className="receipt-page">
       <section className={c('panel')}>
         <h1>{slip ? slipTitle(slip.month) : '工资条'}</h1>
         {message && <p role="status">{message}</p>}
-        {slip && <SlipDetails {...slip} showMonth={false} />}
+        {slip && <SlipDetails {...slip} showMonth={false} confirmed={signed} />}
         {slip?.current && !signed && (
           <footer className="receipt-actions">
             <Button
@@ -164,11 +168,20 @@ export function ReceiptContent({
                 setSigning(true)
               }}
             >
-              确认收悉
+              确认
             </Button>
           </footer>
         )}
       </section>
+    </main>
+  )
+}
+
+export function ReceiptError({ message }: { message: string }) {
+  return (
+    <main className="receipt-error">
+      <h1>无法打开工资条</h1>
+      <p role="alert">{message}</p>
     </main>
   )
 }

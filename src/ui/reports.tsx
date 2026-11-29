@@ -1,10 +1,4 @@
-import {
-  Banknote,
-  Wallet,
-  Users,
-  FileCheck,
-  type LucideIcon,
-} from 'lucide-react'
+import { FormError } from './form-error'
 import Select from '@lobehub/ui/es/Select/index'
 import { useWorkspace } from './context'
 import { MonthPicker, Button, Heading, Month, Panel, Table } from './components'
@@ -22,23 +16,16 @@ import { SlipTable } from './payroll-ledger'
 import { download } from './excel'
 
 function Card({
-  icon: Icon,
   title,
   value,
   hint,
 }: {
-  icon?: LucideIcon
   title: string
   value: string
   hint?: string
 }) {
   return (
     <article className={c('kpi')}>
-      {Icon && (
-        <span className="symbol" aria-hidden="true">
-          <Icon size={18} />
-        </span>
-      )}
       <div className={c('muted')}>{title}</div>
       <strong>{value}</strong>
       {hint && <div className={c('muted')}>{hint}</div>}
@@ -152,9 +139,9 @@ export function Dashboard() {
           }
         />
         <Card
-          title="签收进度"
+          title="确认进度"
           value={progress.value}
-          hint={`待签收 ${progress.pending} 人 · 待发放 ${progress.drafts} 人`}
+          hint={`待确认 ${progress.pending} 人 · 待发放 ${progress.drafts} 人`}
         />
       </div>
       <Charts ordered={departments(rows)} />
@@ -206,6 +193,7 @@ export function Analysis({
         <span className={c('sr')}>分析周期</span>
         <Select
           id="analysis-mode"
+          placeholder="请选择分析周期"
           aria-label="分析周期"
           value={mode}
           options={Object.entries(modes).map(([value, label]) => ({
@@ -277,7 +265,7 @@ export function Analysis({
     return (
       <>
         {heading}
-        <p className={c('statusline error')}>起始月份不能晚于结束月份。</p>
+        <FormError message="起始月份不能晚于结束月份。" />
       </>
     )
   return (
@@ -291,12 +279,10 @@ export function Analysis({
       </p>
       <div className={c('cards')}>
         <Card
-          icon={Banknote}
           title="应发合计"
           value={rows.length ? money(sum(rows, 'gross')) : '—'}
         />
         <Card
-          icon={Wallet}
           title="实发合计"
           value={rows.length ? money(sum(rows, 'net')) : '—'}
           hint={
@@ -304,16 +290,14 @@ export function Analysis({
           }
         />
         <Card
-          icon={Users}
           title="涉及员工"
           value={new Set(rows.map((r) => r.id)).size + ' 人'}
           hint={'工资条共 ' + rows.length + ' 条'}
         />
         <Card
-          icon={FileCheck}
-          title="签收进度"
+          title="确认进度"
           value={progress.value}
-          hint={`待签收 ${progress.pending} 条 · 待发放 ${progress.drafts} 条`}
+          hint={`待确认 ${progress.pending} 条 · 待发放 ${progress.drafts} 条`}
         />
       </div>
       {mode === 'month' && <Charts ordered={ordered} />}

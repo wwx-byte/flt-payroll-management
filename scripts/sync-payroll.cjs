@@ -124,7 +124,7 @@ const batches = workbooks.map(
       slips: result.rows.map((s) => ({
         ...s,
         ...(original.has(s.id) ? { sourceEmployeeId: original.get(s.id) } : {}),
-        status: 'historical',
+        status: 'signed',
       })),
     }
   },

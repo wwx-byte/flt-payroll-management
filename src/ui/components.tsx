@@ -1,3 +1,4 @@
+import { Form, useForm } from '@lobehub/ui/form'
 import {
   DatePicker,
   datePickerLocaleZhCN,
@@ -111,7 +112,7 @@ export function Table({
   scrollable = true,
   size = 'small',
 }: {
-  headers: (string | { title: string; fixed: 'right'; align: 'center' })[]
+  headers: (string | { title: string; fixed?: 'right'; align: 'center' })[]
   rows: ReactNode[][]
   empty?: string
   region?: string
@@ -181,6 +182,7 @@ export function MonthPicker({
   return (
     <DatePicker
       picker="month"
+      placeholder="请选择月份"
       format="YYYY-MM"
       locale={datePickerLocaleZhCN}
       id={id}
@@ -229,7 +231,6 @@ export function Department({
   onSave: (value: string) => Promise<boolean>
 }) {
   const [editing, edit] = useState(false),
-    [error, setError] = useState(''),
     [busy, setBusy] = useState(false)
   const button = useRef<HTMLButtonElement>(null),
     input = useRef<HTMLInputElement>(null)
@@ -241,43 +242,41 @@ export function Department({
   }, [editing])
   function close() {
     edit(false)
-    setError('')
     requestAnimationFrame(() => button.current?.focus())
   }
+  const form = useForm({
+    initialValues: { dept },
+    async onSubmit(values) {
+      if (busy) return
+      const value = values.dept.trim()
+      setBusy(true)
+      if (value === dept || (await onSave(value))) close()
+      setBusy(false)
+    },
+  })
   return editing ? (
-    <form
-      className={c('inline-dept-form')}
-      onSubmit={async (e) => {
-        e.preventDefault()
-        const value = input.current!.value.trim()
-        if (!value) {
-          setError('请输入部门。')
-          return
-        }
-        setBusy(true)
-        if (value === dept || (await onSave(value))) close()
-        setBusy(false)
-      }}
-    >
-      <Input
-        ref={input}
+    <Form form={form} className={c('inline-dept-form')}>
+      <Form.Field
         name="dept"
-        aria-label="部门"
-        required
-        maxLength={60}
-        defaultValue={dept}
-        disabled={busy}
-      />
+        validate={(value) => (value.trim() ? undefined : '请输入部门。')}
+      >
+        <Input
+          ref={input}
+          name="dept"
+          placeholder="输入部门"
+          aria-label="部门"
+          aria-required
+          maxLength={60}
+          disabled={busy}
+        />
+      </Form.Field>
       <LobeButton htmlType="submit" type="link" disabled={busy}>
         保存
       </LobeButton>
       <LobeButton htmlType="button" type="link" disabled={busy} onClick={close}>
         取消
       </LobeButton>
-      <span className={c('pay-edit-error')} role="alert">
-        {error}
-      </span>
-    </form>
+    </Form>
   ) : (
     <LobeButton
       ref={button}
@@ -288,7 +287,10 @@ export function Department({
           .closest('[role=dialog],.tablebox')
           ?.querySelector<HTMLInputElement>('.inline-dept-form input')
         if (active) active.focus()
-        else edit(true)
+        else {
+          form.reset({ dept })
+          edit(true)
+        }
       }}
     >
       {dept}

@@ -85,10 +85,6 @@ body[data-mode='production'] {
 .columns .panel {
   margin-bottom: 0;
 }
-.kpi .symbol {
-  display: block;
-  margin-bottom: 8px;
-}
 .kpi strong {
   display: block;
   margin: 6px 0;
@@ -270,9 +266,6 @@ body[data-mode='production'] {
 .pay-edit-amount {
   width: 104px;
   min-width: 86px;
-}
-.inline-dept-form .pay-edit-error:empty {
-  display: none;
 }
 .standard-history .tablebox {
   margin-top: 8px;

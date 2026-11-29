@@ -1,3 +1,4 @@
+import { classes as c } from './styles'
 import Divider from '@lobehub/ui/es/Divider/index'
 import type { Employee } from '../api/contract'
 import { Button, Department, Heading, Link, Table } from './components'
@@ -31,9 +32,14 @@ export function Employees({ search, setSearch }: SearchProps) {
         {...{ search, setSearch }}
         scope="employee"
         action={
-          <Button primary onClick={() => show({ kind: 'addEmployee' })}>
-            新增员工
-          </Button>
+          <div className={c('actions')}>
+            <Button onClick={() => show({ kind: 'importUserIds' })}>
+              导入 userId
+            </Button>
+            <Button primary onClick={() => show({ kind: 'addEmployee' })}>
+              新增员工
+            </Button>
+          </div>
         }
       >
         <Table
@@ -46,17 +52,17 @@ export function Employees({ search, setSearch }: SearchProps) {
               : `共 ${total} 位员工`
           }
           headers={[
-            '工号',
             '姓名',
+            '工号',
             '部门',
-            '钉钉 userId',
+            { title: '钉钉 userId', align: 'center' },
             '最近薪资',
             { title: '操作', fixed: 'right', align: 'center' },
           ]}
           empty="没有找到匹配的员工"
           rows={rows.map((e) => [
-            e.id,
             e.name,
+            e.id,
             <EmployeeDept key="department" employee={e} />,
             <Link
               key="ding-user-id"

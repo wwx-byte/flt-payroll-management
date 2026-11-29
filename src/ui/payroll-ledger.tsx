@@ -29,7 +29,7 @@ export function SlipTable({
   showTotal,
 }: {
   rows: Slip[]
-  version?: Version
+  version?: ReturnType<typeof latest>
   delivery: boolean
   showTotal?: (total: number) => string
   empty?: string
@@ -49,8 +49,25 @@ export function SlipTable({
   const [recipient, setRecipient] = useState<{
     row: Slip
     user: string
+    version: number
     reminder: boolean
   } | null>(null)
+  const [withdrawTarget, setWithdrawTarget] = useState<{
+    employeeId: string
+    name: string
+    month: string
+    version: number
+  } | null>(null)
+  const withdraw = useMutation({
+    mutationFn: (input: {
+      month: string
+      version: number
+      employeeId: string
+    }) => payrollClient(location.origin).withdraw(input),
+    onSuccess: () => notify('工资条已撤回。'),
+    onError: (error) => notify(error.message),
+    onSettled: () => refreshNotices().then(() => {}),
+  })
   const push = useMutation({
     mutationFn: (input: {
       month: string
@@ -70,22 +87,23 @@ export function SlipTable({
     onError: (error) => notify(error.message),
     onSettled: () => refreshNotices().then(() => {}),
   })
-  function sendButton(row: Slip) {
+  function sendButton(row: Slip, version: Version) {
     const user = state.employees.find((e) => e.id === row.id)?.dingUserId
     const status = version && noticeStatus(month, version.number, row.id)
     const reminder = status === 'accepted' || status === 'unknown'
-    const blocked =
-      !user || !noticesReady || push.isPending || status === 'confirmed'
+    const confirmed = row.status === 'signed' || status === 'confirmed'
+    const blocked = !user || !noticesReady || push.isPending || confirmed
     const button = (
       <LobeButton
         htmlType="button"
         type="link"
         disabled={blocked}
         onClick={() => {
-          if (user && version) setRecipient({ row, user, reminder })
+          if (user && version)
+            setRecipient({ row, user, reminder, version: version.number })
         }}
       >
-        {status === 'confirmed'
+        {confirmed
           ? '员工已确认'
           : reminder
             ? '再次提醒'
@@ -96,7 +114,7 @@ export function SlipTable({
                 : '钉钉推送'}
       </LobeButton>
     )
-    return user ? (
+    return user || confirmed ? (
       button
     ) : (
       <Tooltip title="该员工未设置钉钉 userId，无法推送钉钉消息">
@@ -123,7 +141,7 @@ export function SlipTable({
           push.mutate(
             {
               month,
-              version: version.number,
+              version: recipient.version,
               employeeId: recipient.row.id,
               expectedUserId: recipient.user,
               reminder: recipient.reminder,
@@ -136,10 +154,38 @@ export function SlipTable({
           <p>
             {recipient.row.name}（{recipient.row.id}，钉钉 {recipient.user}） ·{' '}
             {month}
-            {version && version.number > 1 && ` 第 ${version.number} 版`}
+            {recipient.version > 1 && ` 第 ${recipient.version} 版`}
           </p>
         )}
         {recipient?.reminder && <p>发送结果待核实时，请先核对员工是否收到。</p>}
+      </Modal>
+      <Modal
+        open={!!withdrawTarget}
+        title="撤回工资条"
+        okText="确认撤回"
+        cancelText="取消"
+        footerVariant="borderless"
+        draggable={false}
+        confirmLoading={withdraw.isPending}
+        onCancel={() => {
+          if (!withdraw.isPending) setWithdrawTarget(null)
+        }}
+        onOk={() => {
+          if (!withdrawTarget || withdraw.isPending) return
+          const { month, version, employeeId } = withdrawTarget
+          withdraw.mutate(
+            { month, version, employeeId },
+            { onSettled: () => setWithdrawTarget(null) },
+          )
+        }}
+      >
+        {withdrawTarget && (
+          <p>
+            确定撤回{withdrawTarget.name}（{withdrawTarget.employeeId}）的
+            {period(withdrawTarget.month)}
+            工资条吗？撤回后，员工将无法通过原链接查看或确认。
+          </p>
+        )}
       </Modal>
       <Table
         fillHeight={page !== 'home'}
@@ -152,52 +198,74 @@ export function SlipTable({
           '应发',
           '应发后扣款',
           '实发',
-          '状态',
+          { title: '状态', align: 'center' },
           page === 'home'
             ? '操作'
             : { title: '操作', fixed: 'right', align: 'center' },
         ]}
         empty={empty}
-        rows={rows.map((row) => [
-          row.name,
-          row.id,
-          delivery ? (
-            row.dept
-          ) : (
-            <Department
-              {...row}
-              onSave={async (dept) => {
-                if (!(await save(revise(state, month, row.id, { dept }))))
-                  return false
-                notify('本月工资条部门已更新。')
-                return true
-              }}
-            />
-          ),
-          money(row.gross),
-          money(row.withheld),
-          money(row.net),
-          <Badge key="status" status={row.status} />,
-          <div key="actions" className="table-row-actions">
-            <Link
-              onClick={() =>
-                show({
-                  kind: 'slip',
-                  version: version!,
-                  index: version!.slips.indexOf(row),
-                })
-              }
-            >
-              {page === 'home' ? '查看工资明细' : '工资明细'}
-            </Link>
-            {page === 'delivery' && delivery && (
-              <>
-                <Divider orientation="vertical" />
-                {sendButton(row)}
-              </>
-            )}
-          </div>,
-        ])}
+        rows={rows.map((row) => {
+          const ownVersion = version!.entries.get(row.id)!.version
+          return [
+            row.name,
+            row.id,
+            delivery ? (
+              row.dept
+            ) : (
+              <Department
+                {...row}
+                onSave={async (dept) => {
+                  if (!(await save(revise(state, month, row.id, { dept }))))
+                    return false
+                  notify('本月工资条部门已更新。')
+                  return true
+                }}
+              />
+            ),
+            money(row.gross),
+            money(row.withheld),
+            money(row.net),
+            <Badge key="status" status={row.status} />,
+            <div key="actions" className="table-row-actions">
+              <Link
+                onClick={() =>
+                  show({
+                    kind: 'slip',
+                    version: ownVersion,
+                    index: ownVersion.slips.indexOf(row),
+                  })
+                }
+              >
+                {page === 'home' ? '查看工资明细' : '工资明细'}
+              </Link>
+              {page === 'delivery' && delivery && (
+                <>
+                  <Divider orientation="vertical" />
+                  {sendButton(row, ownVersion)}
+                  {row.status !== 'signed' && version && (
+                    <>
+                      <Divider orientation="vertical" />
+                      <LobeButton
+                        type="link"
+                        disabled={withdraw.isPending}
+                        onClick={() =>
+                          setWithdrawTarget({
+                            name: row.name,
+                            month,
+                            version: ownVersion.number,
+                            employeeId: row.id,
+                          })
+                        }
+                      >
+                        撤回
+                      </LobeButton>
+                    </>
+                  )}
+                </>
+              )}
+            </div>,
+          ]
+        })}
       />
     </>
   )
@@ -219,11 +287,10 @@ export function Ledger({
   const rows =
       delivery && filter ? all.filter((r) => r.status === filter) : all,
     found = matching(rows, search)
-  const counts = { draft: 0, sent: 0, signed: 0, historical: 0 }
+  const counts = { draft: 0, sent: 0, signed: 0 }
   for (const row of all) counts[row.status]++
   const stats = delivery
-    ? `待发放 ${counts.draft} 人　·　待签收 ${counts.sent} 人　·　已签收 ${counts.signed} 人` +
-      (counts.historical ? `　·　历史导入 ${counts.historical} 人` : '')
+    ? `待发放 ${counts.draft} 人　·　待确认 ${counts.sent} 人　·　已确认 ${counts.signed} 人`
     : version
       ? all.length +
         ' 人　·　应发 ' +
@@ -251,9 +318,9 @@ export function Ledger({
         extraFilter={
           delivery && (
             <label className="status-filter">
-              签收状态
+              确认状态
               <Select
-                aria-label="签收状态"
+                aria-label="确认状态"
                 style={{ width: 144 }}
                 allowClear
                 placeholder="请选择状态"

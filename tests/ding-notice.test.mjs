@@ -2,9 +2,14 @@ import { test } from 'node:test'
 import assert from 'node:assert/strict'
 import { fixture } from './server-fixture.mjs'
 import { join } from 'node:path'
-import { receipt } from '../src/server/receipt.ts'
+import { receipt, receiptConfig } from '../src/server/receipt.ts'
 import { pushNotice } from '../src/server/ding-notice.ts'
-import { database, readState, saveState } from '../src/server/store.ts'
+import {
+  database,
+  readState,
+  saveState,
+  withdrawSlip,
+} from '../src/server/store.ts'
 
 test('单人工作通知仅发给已绑定账号，超时与重复提交不会重发', async (t) => {
   const { root } = await fixture(t)
@@ -34,6 +39,7 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     assert.equal(body.msg.action_card.single_title, '查看并确认')
     messages.push(body.msg.action_card)
     deliveries++
+    if (mode === 'withdraw-during-send') withdrawSlip({ ...input, version: 3 })
     if (mode === 'timeout') throw Error('timeout')
     return Response.json(
       mode === 'failed' ? { errcode: 60011 } : { errcode: 0, task_id: 123 },
@@ -49,7 +55,7 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
   assert.equal(deliveries, 0)
   assert.equal((await pushNotice(input)).status, 'failed')
   const currentSlip = () => readState().state.batches[0].versions[0].slips[0]
-  assert.equal(currentSlip().status, 'historical')
+  assert.equal(currentSlip().status, 'draft')
   const beforePush = readState()
   mode = 'accepted'
   const attempts = await Promise.allSettled([
@@ -158,6 +164,7 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
   assert.throws(() => saveState(readState().rev, next), /新版工资条不能继承/)
   next.batches[0].versions[1] = structuredClone(next.batches[0].versions[1])
   next.batches[0].versions[1].slips[0].status = 'draft'
+  next.batches[0].versions[1].slips[0].details.push(['备注', '更正'])
   saveState(readState().rev, next)
   process.env.PAYROLL_PUBLIC_ORIGIN = 'ftp://payroll.example.com'
   await assert.rejects(pushNotice({ ...input, version: 2 }), /HTTP 或 HTTPS/)
@@ -195,6 +202,67 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     'signed',
   )
   assert.equal(readState().rev, signedRev)
-  assert.match(messages[0].markdown, /2026 年 10 月的工资条已生成/)
-  assert.match(messages[4].markdown, /2026 年 10 月的工资条已更新至第 2 版/)
+  for (const message of messages) {
+    assert.equal(message.title, '2026年10月工资条')
+    assert.equal(
+      message.markdown,
+      '您 2026 年 10 月的工资条已发放，请核对并确认。',
+    )
+  }
+  assert.throws(() => withdrawSlip({ ...input, version: 2 }), /已确认/)
+  const latest = readState()
+  latest.state.batches[0].versions.push({
+    ...latest.state.batches[0].versions[1],
+    number: 3,
+    slips: [{ ...currentSlip(), status: 'draft' }],
+  })
+  saveState(latest.rev, latest.state)
+  mode = 'withdraw-during-send'
+  await pushNotice({ ...input, version: 3 })
+  const withdrawnId = new URL(messages.at(-1).single_url).pathname
+    .split('/')
+    .pop()
+  assert.equal(receiptConfig(withdrawnId).status, 410)
+  const withdrawnRev = readState().rev
+  withdrawSlip({ ...input, version: 3 })
+  assert.equal(readState().rev, withdrawnRev)
+  assert.equal(
+    readState().state.batches[0].versions.at(-1).slips[0].status,
+    'draft',
+  )
+  mode = 'accepted'
+  assert.equal((await pushNotice({ ...input, version: 3 })).status, 'accepted')
+  const reissuedId = new URL(messages.at(-1).single_url).pathname
+    .split('/')
+    .pop()
+  assert.notEqual(reissuedId, withdrawnId)
+  assert.equal(receiptConfig(reissuedId).corpId, 'dingtest')
+  assert.equal(receiptConfig(withdrawnId).status, 410)
+  assert.equal(
+    readState().state.batches[0].versions.at(-1).slips[0].status,
+    'sent',
+  )
+  for (const action of ['view', 'confirm']) {
+    const response = await receipt(
+      new Request(messages.at(-1).single_url, {
+        method: 'POST',
+        body: JSON.stringify({ action, code: 'test-user', signature }),
+      }),
+      withdrawnId,
+    )
+    assert.equal(response.status, 410)
+    assert.doesNotMatch(await response.text(), /撤回|实发/)
+  }
+  assert.equal(
+    database()
+      .prepare('SELECT confirmedAt FROM ding_notice WHERE receiptId=?')
+      .get(reissuedId).confirmedAt,
+    null,
+  )
+  assert.deepEqual(withdrawSlip({ ...input, version: 3 }), { status: 'draft' })
+  assert.equal(
+    readState().state.batches[0].versions.at(-1).slips[0].status,
+    'draft',
+  )
+  assert.equal(receiptConfig(reissuedId).status, 410)
 })

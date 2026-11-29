@@ -2,7 +2,7 @@ import { implement, ORPCError } from '@orpc/server'
 import { OpenAPIHandler } from '@orpc/openapi/fetch'
 import { contract } from '../api/contract'
 import { pushNotice } from './ding-notice'
-import { database, readState, saveState } from './store'
+import { database, readState, saveState, withdrawSlip } from './store'
 
 const api = implement(contract)
 const read = api.read.handler(() => readState())
@@ -25,6 +25,7 @@ export const handler = new OpenAPIHandler({
   })),
   read,
   save,
+  withdraw: api.withdraw.handler(({ input }) => withdrawSlip(input)),
   push: api.push.handler(({ input }) => pushNotice(input)),
   notices: api.notices.handler(({ input }) =>
     database()

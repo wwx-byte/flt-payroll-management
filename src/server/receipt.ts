@@ -1,3 +1,5 @@
+import { currentSlips } from '../api/slip-versions.ts'
+import { unavailableMessage } from '../api/receipt-message.ts'
 import type { Slip } from '../api/contract.ts'
 import { appToken } from './ding-notice.ts'
 import { database, readState } from './store.ts'
@@ -67,18 +69,28 @@ export function previewReceipt(
   return {
     month,
     version,
-    current: batch?.versions.at(-1)?.number === version,
+    current: currentSlips(batch).get(employee)?.version.number === version,
     row: employeeSlip(slip),
     signed: slip.status === 'signed',
   }
 }
 
+function isWithdrawn(id: string, notice?: { status?: unknown }) {
+  return notice
+    ? notice.status === 'withdrawn'
+    : !!database()
+        .prepare('SELECT 1 FROM withdrawn_receipt WHERE receiptId=?')
+        .get(id)
+}
 export async function receipt(request: Request, id: string) {
   const db = database()
   const find = db.prepare(
-    "SELECT * FROM ding_notice WHERE receiptId=? AND status IN ('unknown','accepted')",
+    "SELECT * FROM ding_notice WHERE receiptId=? AND status IN ('unknown','accepted','withdrawn')",
   )
-  if (!find.get(id)) return new Response('通知不存在。', { status: 404 })
+  const notice = find.get(id)
+  if (isWithdrawn(id, notice))
+    return new Response(unavailableMessage, { status: 410 })
+  if (!notice) return new Response('通知不存在。', { status: 404 })
   if (request.method !== 'POST') return new Response(null, { status: 405 })
   const body = await limitedBody(request, 128 * 1024)
   let fields
@@ -132,6 +144,8 @@ export async function receipt(request: Request, id: string) {
   }
   function finish(action: string) {
     const row = find.get(id)
+    if (isWithdrawn(id, row))
+      return new Response(unavailableMessage, { status: 410 })
     if (!row || !user || user !== row.recipient)
       return new Response('仅收件人本人可查看。', { status: 403 })
     const { state } = readState()
@@ -144,11 +158,12 @@ export async function receipt(request: Request, id: string) {
       .find((v) => v.number === row.version)
       ?.slips.find((s) => s.id === row.employeeId)
     if (!slip) return new Response('工资条不存在。', { status: 404 })
-    const current = batch?.versions.at(-1)?.number === row.version
+    const current =
+      currentSlips(batch).get(slip.id)?.version.number === row.version
     if (action === 'confirm' && !current)
       return new Response('此版本已更新，请从最新通知确认。', { status: 409 })
     let confirmedAt = row.confirmedAt
-    if (action === 'confirm' && !confirmedAt) {
+    if (action === 'confirm' && !confirmedAt && slip.status !== 'signed') {
       confirmedAt = new Date().toISOString()
       db.prepare(
         'UPDATE ding_notice SET confirmedAt=?, signature=? WHERE receiptId=? AND confirmedAt IS NULL',
@@ -159,6 +174,7 @@ export async function receipt(request: Request, id: string) {
       version: row.version,
       row: employeeSlip(slip),
       current,
+      signed: slip.status === 'signed' || !!confirmedAt,
       confirmedAt,
     })
   }
@@ -170,14 +186,13 @@ export function receiptConfig(id: string) {
       error: '工资条链接无效，请联系管理员。',
       status: 400,
     }
-  if (
-    !database()
-      .prepare(
-        "SELECT 1 FROM ding_notice WHERE receiptId=? AND status IN ('unknown','accepted')",
-      )
-      .get(id)
-  )
-    return { error: '通知不存在，请联系管理员。', status: 404 }
+  const notice = database()
+    .prepare(
+      "SELECT status FROM ding_notice WHERE receiptId=? AND status IN ('unknown','accepted','withdrawn')",
+    )
+    .get(id)
+  if (isWithdrawn(id, notice)) return { error: unavailableMessage, status: 410 }
+  if (!notice) return { error: '通知不存在，请联系管理员。', status: 404 }
   const corpId = process.env.DINGTALK_CORP_ID
   if (!corpId?.trim())
     return {

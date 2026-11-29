@@ -228,11 +228,6 @@ const styles = stylex.create({
     display: 'flex',
     gap: '10px',
   },
-  'pay-edit-error': {
-    color: 'var(--lobe-color-error-text)',
-    whiteSpace: 'normal',
-    fontSize: '12px',
-  },
   'employee-profile-fields': {
     display: 'flex',
     flexWrap: 'wrap',

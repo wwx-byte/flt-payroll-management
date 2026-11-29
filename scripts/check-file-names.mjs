@@ -5,7 +5,7 @@ const kebabName = /^[a-z0-9]+(?:-[a-z0-9]+)*(?:\.[a-z0-9]+)+$/
 
 async function check(directory) {
   for (const entry of await readdir(directory, { withFileTypes: true })) {
-    if (entry.name === '__pycache__') continue
+    if (entry.name === '__pycache__' || entry.name === '.DS_Store') continue
     const path = join(directory, entry.name)
     if (entry.isDirectory()) {
       await check(path)

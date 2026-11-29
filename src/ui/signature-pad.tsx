@@ -1,3 +1,4 @@
+import { FormError } from './form-error'
 import { useRef, useState, type PointerEvent } from 'react'
 import { Eraser } from 'lucide-react'
 import { Button } from '@lobehub/ui/es/Button/index'
@@ -98,7 +99,7 @@ export function SignaturePad({
         <span className="signature-placeholder">请签名确认</span>
       )}
       {(full || error) && (
-        <p role="alert">{full ? '笔迹过长，请清空重签。' : error}</p>
+        <FormError message={full ? '笔迹过长，请清空重签。' : error} />
       )}
       <footer className="signature-tools">
         {strokes.length > 0 && (

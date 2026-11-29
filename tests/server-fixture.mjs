@@ -53,7 +53,7 @@ export async function fixture(t) {
     withheld: 23456,
     net: 100000,
     details: [['基本工资', 1234.56]],
-    status: 'historical',
+    status: 'draft',
   }
   sync([
     { month: '2026-10', source: 'test.xlsx', checksum: 'test', slips: [slip] },

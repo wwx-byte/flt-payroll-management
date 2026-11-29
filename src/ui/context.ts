@@ -2,7 +2,7 @@ import { createContext, useContext } from 'react'
 import type { PayrollState, Version } from '../api/contract'
 import type { Page } from './model'
 export type DialogView =
-  | { kind: 'import' | 'addEmployee' | 'versions' }
+  | { kind: 'import' | 'importUserIds' | 'addEmployee' | 'versions' }
   | { kind: 'history' | 'range' | 'addHistory' | 'dingUser'; id: string }
   | { kind: 'version'; version: Version }
   | { kind: 'slip'; version: Version; index: number }

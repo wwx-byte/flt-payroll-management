@@ -2,7 +2,7 @@ import { z } from 'zod'
 import { createFileRoute } from '@tanstack/react-router'
 import { createServerFn } from '@tanstack/react-start'
 import { receiptConfig } from '../server/receipt'
-import { Receipt } from '../ui/receipt'
+import { Receipt, ReceiptError } from '../ui/receipt'
 
 const config = createServerFn({ method: 'GET' })
   .validator(z.string())
@@ -17,10 +17,5 @@ export const Route = createFileRoute('/receipt/$')({
 function ReceiptPage() {
   const config = Route.useLoaderData()
   if (config.corpId !== undefined) return <Receipt corpId={config.corpId} />
-  return (
-    <main className="receipt-error">
-      <h1>无法打开工资条</h1>
-      <p role="alert">{config.error}</p>
-    </main>
-  )
+  return <ReceiptError message={config.error} />
 }
