@@ -1,5 +1,9 @@
+import { ORPCError } from '@orpc/server'
 import { currentSlips } from '../api/slip-versions.ts'
-import { unavailableMessage } from '../api/receipt-message.ts'
+import {
+  clientReceiptErrors,
+  unavailableMessage,
+} from '../api/receipt-message.ts'
 import type { Slip } from '../api/contract.ts'
 import { appToken } from './ding-notice.ts'
 import { database, readState } from './store.ts'
@@ -82,6 +86,20 @@ function isWithdrawn(id: string, notice?: { status?: unknown }) {
         .prepare('SELECT 1 FROM withdrawn_receipt WHERE receiptId=?')
         .get(id)
 }
+function authFailure(
+  stage: string,
+  message: string,
+  status: number,
+  upstreamCode?: number,
+) {
+  console.warn(
+    '[receipt]',
+    new Date().toISOString(),
+    JSON.stringify({ stage, message, status, upstreamCode }),
+  )
+  return new Response(message + '（' + stage + '）', { status })
+}
+
 export async function receipt(request: Request, id: string) {
   const db = database()
   const find = db.prepare(
@@ -100,6 +118,22 @@ export async function receipt(request: Request, id: string) {
     return new Response('请求无效。', { status: 400 })
   }
   if (
+    fields?.action === 'clientError' &&
+    typeof fields.stage === 'string' &&
+    Object.hasOwn(clientReceiptErrors, fields.stage)
+  ) {
+    const errorCode =
+      fields.stage === 'AUTH_CODE' && Number.isSafeInteger(fields.errorCode)
+        ? fields.errorCode
+        : undefined
+    console.warn(
+      '[receipt] client',
+      new Date().toISOString(),
+      JSON.stringify({ stage: fields.stage, errorCode }),
+    )
+    return new Response(null, { status: 204 })
+  }
+  if (
     !fields ||
     !['view', 'confirm'].includes(fields.action) ||
     typeof fields.code !== 'string' ||
@@ -112,9 +146,20 @@ export async function receipt(request: Request, id: string) {
       : undefined
   if (signature && !signature.success)
     return new Response('请先手写签名再提交。', { status: 400 })
-  let user: string | undefined
+  let token: string
   try {
-    const token = await appToken()
+    token = await appToken()
+  } catch (error) {
+    return authFailure(
+      'APP_TOKEN',
+      error instanceof ORPCError
+        ? error.message
+        : '获取钉钉应用凭证失败，请联系管理员。',
+      503,
+    )
+  }
+  let user: string
+  try {
     const res = await fetch(
       'https://oapi.dingtalk.com/topapi/v2/user/getuserinfo?access_token=' +
         encodeURIComponent(token),
@@ -126,11 +171,50 @@ export async function receipt(request: Request, id: string) {
         redirect: 'error',
       },
     )
-    if (!res.ok) throw Error()
+    if (!res.ok)
+      return authFailure(
+        'IDENTITY_HTTP',
+        '钉钉身份接口返回异常状态，请联系管理员。',
+        503,
+        res.status,
+      )
     const result = await res.json()
-    if (result.errcode === 0) user = result.result?.userid
-  } catch {
-    return new Response('钉钉身份服务暂不可用，请重试。', { status: 503 })
+    if (!Number.isSafeInteger(result?.errcode)) throw new SyntaxError()
+    if (result.errcode !== 0)
+      return authFailure(
+        'IDENTITY_REJECTED',
+        '钉钉未通过身份校验，请从原通知重新打开。若仍失败，请管理员核对钉钉错误码。',
+        403,
+        result.errcode,
+      )
+    if (
+      typeof result.result?.userid !== 'string' ||
+      !result.result.userid.trim()
+    )
+      return authFailure(
+        'IDENTITY_USER_MISSING',
+        '钉钉未返回员工身份，请联系管理员。',
+        503,
+      )
+    user = result.result.userid
+  } catch (error) {
+    if (error instanceof SyntaxError)
+      return authFailure(
+        'IDENTITY_RESPONSE',
+        '钉钉身份接口返回了无效数据，请联系管理员。',
+        503,
+      )
+    if (error instanceof Error && error.name === 'TimeoutError')
+      return authFailure(
+        'IDENTITY_TIMEOUT',
+        '钉钉身份接口响应超时，请稍后重试。',
+        503,
+      )
+    return authFailure(
+      'IDENTITY_NETWORK',
+      '服务器无法连接钉钉身份接口，请稍后重试。',
+      503,
+    )
   }
   // Keep the identity and latest-version checks in the same transaction as the receipt.
   db.exec(fields.action === 'confirm' ? 'BEGIN IMMEDIATE' : 'BEGIN')
@@ -146,13 +230,13 @@ export async function receipt(request: Request, id: string) {
     const row = find.get(id)
     if (isWithdrawn(id, row))
       return new Response(unavailableMessage, { status: 410 })
-    if (!row || !user || user !== row.recipient)
-      return new Response('仅收件人本人可查看。', { status: 403 })
+    if (!row || user !== row.recipient)
+      return authFailure('RECIPIENT_MISMATCH', '仅收件人本人可查看。', 403)
     const { state } = readState()
     if (
       state.employees.find((e) => e.id === row.employeeId)?.dingUserId !== user
     )
-      return new Response('员工绑定已变更。', { status: 403 })
+      return authFailure('BINDING_CHANGED', '员工绑定已变更。', 403)
     const batch = state.batches.find((b) => b.month === row.month)
     const slip = batch?.versions
       .find((v) => v.number === row.version)

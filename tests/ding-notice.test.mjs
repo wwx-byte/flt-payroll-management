@@ -31,8 +31,12 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     if (String(url).includes('/oauth2/'))
       return Response.json({ accessToken: 'token', expireIn: 7200 })
     const body = JSON.parse(options.body)
-    if (String(url).includes('getuserinfo'))
+    if (String(url).includes('getuserinfo')) {
+      if (body.code === 'rejected-code')
+        return Response.json({ errcode: 40029 })
+      if (body.code === 'missing-user') return Response.json({ errcode: 0 })
       return Response.json({ errcode: 0, result: { userid: body.code } })
+    }
     assert.equal(body.userid_list, 'test-user')
     assert.equal(body.to_all_user, false)
     assert.equal(body.msg.msgtype, 'action_card')
@@ -99,6 +103,14 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
       id,
     )
   assert.equal((await open('wrong', 'view')).status, 403)
+  for (const [code, stage, status] of [
+    ['rejected-code', 'IDENTITY_REJECTED', 403],
+    ['missing-user', 'IDENTITY_USER_MISSING', 503],
+  ]) {
+    const response = await open(code, 'view')
+    assert.equal(response.status, status)
+    assert.ok((await response.text()).includes(stage))
+  }
   const viewed = await (await open('test-user', 'view')).json()
   assert.equal(viewed.confirmedAt, null)
   assert.equal(viewed.row.id, currentSlip().id)

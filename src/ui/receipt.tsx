@@ -1,4 +1,8 @@
-import { unavailableMessage } from '../api/receipt-message'
+import {
+  clientReceiptErrors,
+  type ClientReceiptError,
+  unavailableMessage,
+} from '../api/receipt-message'
 import { useCallback, useEffect, useState } from 'react'
 import { Button } from '@lobehub/ui/es/Button/index'
 import type { Signature } from '../api/signature'
@@ -31,6 +35,31 @@ type ReceiptData = SlipDetailsData & {
   signed: boolean
 }
 
+function clientFailure(stage: ClientReceiptError, error?: unknown) {
+  const sdkCode =
+    stage === 'AUTH_CODE' &&
+    typeof error === 'object' &&
+    error !== null &&
+    'errorCode' in error
+      ? error.errorCode
+      : undefined
+  const errorCode =
+    typeof sdkCode === 'number' && Number.isSafeInteger(sdkCode)
+      ? sdkCode
+      : undefined
+  void fetch(location.pathname, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json' },
+    body: JSON.stringify({ action: 'clientError', stage, errorCode }),
+  }).catch(() => {})
+  return (
+    clientReceiptErrors[stage] +
+    '（' +
+    [stage, errorCode].filter((v) => v !== undefined).join(' / ') +
+    '）'
+  )
+}
+
 export function Receipt({ corpId }: { corpId: string }) {
   const [unavailable, setUnavailable] = useState(false)
   const [status, setStatus] = useState('正在验证钉钉身份…')
@@ -39,25 +68,31 @@ export function Receipt({ corpId }: { corpId: string }) {
   const load = useCallback(
     async (action: 'view' | 'confirm', signature?: Signature) => {
       setBusy(true)
+      let stage: ClientReceiptError = 'AUTH_CODE'
       try {
         const code = await new Promise<string>((resolve, reject) =>
           window.dd!.runtime.permission.requestAuthCode({
             corpId,
-            onSuccess: (result) => resolve(result.code),
+            onSuccess: (result) => resolve(result?.code),
             onFail: reject,
           }),
         )
+        if (!code) throw Error()
+        stage = 'RECEIPT_NETWORK'
         const response = await fetch(location.pathname, {
           method: 'POST',
           headers: { 'content-type': 'application/json' },
           body: JSON.stringify({ action, code, signature }),
         })
+        stage = 'RECEIPT_RESPONSE'
         if (!response.ok) {
           if (response.status === 410) {
             setSlip(undefined)
             setUnavailable(true)
             return
           }
+          if (!response.headers.get('content-type')?.startsWith('text/plain'))
+            throw Error()
           const message = await response.text()
           if (
             action === 'confirm' &&
@@ -70,15 +105,16 @@ export function Receipt({ corpId }: { corpId: string }) {
           return
         }
         const data: ReceiptData = await response.json()
+        if (!data?.row || typeof data.signed !== 'boolean') throw Error()
+        stage = 'RECEIPT_ASSET'
         await loadPayrollParser()
         setSlip(data)
         setStatus('')
-      } catch {
-        if (action === 'confirm') {
-          return '签名提交未完成，请重试。'
-        }
+      } catch (error) {
+        const message = clientFailure(stage, error)
+        if (action === 'confirm') return message
         setSlip(undefined)
-        setStatus('身份验证失败，请在本企业钉钉内重新打开。')
+        setStatus(message)
       } finally {
         setBusy(false)
       }
@@ -86,22 +122,25 @@ export function Receipt({ corpId }: { corpId: string }) {
     [corpId],
   )
   useEffect(() => {
+    function fail(stage: ClientReceiptError) {
+      setStatus(clientFailure(stage))
+      setBusy(false)
+    }
     function start() {
-      if (window.dd && window.dd.env.platform !== 'notInDingTalk')
-        window.dd.ready(() => void load('view'))
-      else {
-        setStatus('请使用本企业的钉钉账号打开此通知。')
-        setBusy(false)
-      }
+      const dd = window.dd
+      if (dd?.env?.platform === 'notInDingTalk') return fail('OUTSIDE_DINGTALK')
+      if (!dd?.ready) return fail('SDK_UNAVAILABLE')
+      dd.ready(() => {
+        if (!dd.runtime?.permission?.requestAuthCode)
+          return fail('SDK_UNAVAILABLE')
+        void load('view')
+      })
     }
     const script = document.createElement('script')
     script.src =
       'https://g.alicdn.com/dingding/dingtalk-jsapi/2.10.3/dingtalk.open.js'
     script.onload = start
-    script.onerror = () => {
-      setStatus('钉钉身份服务暂不可用，请重新打开。')
-      setBusy(false)
-    }
+    script.onerror = () => fail('SDK_LOAD')
     document.head.append(script)
     return () => {
       script.onload = null

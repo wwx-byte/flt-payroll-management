@@ -622,7 +622,7 @@ test(
       actions.push(action)
       return route.fulfill(
         rejected
-          ? { status: 403, body: '员工绑定已变更。' }
+          ? { status: 403, contentType: 'text/plain', body: '员工绑定已变更。' }
           : {
               json: {
                 month: '2026-10',
@@ -731,6 +731,27 @@ test(
     await page.reload()
     await expect(page.getByRole('status')).toHaveText('员工绑定已变更。')
     await expect(page.getByText('¥1,000.00')).toBeHidden()
+    await page.unroute(url + '/receipt/' + id)
+    await page.route('https://g.alicdn.com/**', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: "window.dd={env:{platform:'android'},ready:fn=>fn(),runtime:{permission:{requestAuthCode:opts=>opts.onFail({errorCode:123, errorMessage:'private detail'})}}}",
+      }),
+    )
+    const diagnostic = page.waitForResponse(
+      (response) =>
+        response.url() === url + '/receipt/' + id &&
+        response.request().method() === 'POST',
+    )
+    await page.reload()
+    await expect(page.getByRole('status')).toContainText('AUTH_CODE')
+    const report = await diagnostic
+    assert.deepEqual(report.request().postDataJSON(), {
+      action: 'clientError',
+      stage: 'AUTH_CODE',
+      errorCode: 123,
+    })
+    assert.equal(report.status(), 204)
     delete process.env.DINGTALK_CORP_ID
     const withdrawnId = '33333333-3333-4333-8333-333333333333'
     const withdrawnDb = new DatabaseSync(join(root, 'data', 'payroll.sqlite3'))

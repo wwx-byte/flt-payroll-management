@@ -22,12 +22,18 @@ async function dispatch(request: Request, nonce: string) {
     protocol + '//' + (request.headers.get('host') || url.host),
   ).origin
   if (request.method === 'POST' && request.headers.get('origin') !== origin) {
+    if (url.pathname.startsWith('/receipt/'))
+      console.warn(
+        '[receipt] ORIGIN_MISMATCH 检查反向代理的 Host 和 X-Forwarded-Proto',
+      )
     return new Response('请求来源无效。', { status: 403 })
   }
   if (url.pathname === '/receipt' || url.pathname.startsWith('/receipt/')) {
     const slipId = url.pathname.slice('/receipt/'.length).replace(/\/$/, '')
     if (request.method !== 'GET') return receipt(request, slipId)
     const config = receiptConfig(slipId)
+    if (config.status === 503)
+      console.warn('[receipt] CORP_CONFIG', config.error)
     const page = await render(request, { context: { nonce } })
     return config.error
       ? new Response(page.body, {

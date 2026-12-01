@@ -4,6 +4,13 @@ import { ORPCError } from '@orpc/server'
 import { database, readState } from './store.ts'
 
 let token: { value: string; until: number } | undefined
+class UpstreamHttpError extends Error {
+  readonly status: number
+  constructor(status: number) {
+    super()
+    this.status = status
+  }
+}
 async function post(url: string, body: object) {
   const response = await fetch(url, {
     method: 'POST',
@@ -12,28 +19,37 @@ async function post(url: string, body: object) {
     signal: AbortSignal.timeout(10000),
     redirect: 'error',
   })
-  if (!response.ok) throw Error('upstream')
+  if (!response.ok) throw new UpstreamHttpError(response.status)
   return response.json()
 }
 export async function appToken() {
   const { DINGTALK_APP_KEY: appKey, DINGTALK_APP_SECRET: appSecret } =
     process.env
   if (!token || token.until <= Date.now()) {
+    if (!appKey?.trim() || !appSecret?.trim())
+      throw new ORPCError('SERVICE_UNAVAILABLE', {
+        message: '缺少钉钉 AppKey 或 AppSecret，请管理员检查配置并重启服务。',
+      })
     try {
       const data = await post(
         'https://api.dingtalk.com/v1.0/oauth2/accessToken',
         { appKey, appSecret },
       )
-      if (typeof data.accessToken !== 'string' || !data.accessToken)
-        throw Error('token')
+      if (typeof data?.accessToken !== 'string' || !data.accessToken)
+        throw new SyntaxError()
       token = {
         value: data.accessToken,
         until: Date.now() + Math.max(0, Number(data.expireIn) - 120) * 1000,
       }
-    } catch {
-      throw new ORPCError('SERVICE_UNAVAILABLE', {
-        message: '获取钉钉凭证失败，请检查应用配置和出站网络。',
-      })
+    } catch (error) {
+      let message = '服务器无法连接钉钉凭证接口，请检查出站网络。'
+      if (error instanceof UpstreamHttpError)
+        message = `钉钉凭证接口返回 HTTP ${error.status}，请管理员核对应用配置。`
+      else if (error instanceof SyntaxError)
+        message = '钉钉凭证接口返回了无效数据，请联系管理员。'
+      else if (error instanceof Error && error.name === 'TimeoutError')
+        message = '获取钉钉应用凭证超时，请稍后重试。'
+      throw new ORPCError('SERVICE_UNAVAILABLE', { message })
     }
   }
   return token.value
