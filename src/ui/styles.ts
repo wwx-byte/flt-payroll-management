@@ -235,12 +235,6 @@ const styles = stylex.create({
     gap: '8px 18px',
     marginBottom: '10px',
   },
-  'inline-dept-form': {
-    display: 'inline-flex',
-    flexWrap: 'wrap',
-    alignItems: 'center',
-    gap: '8px',
-  },
   'salary-standard-note': {
     display: 'block',
     minWidth: '130px',

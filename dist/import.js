@@ -43,9 +43,9 @@ const PayrollImport = (() => {
     const rounded = Math.round(Math.abs(Number(s)) * 100 + 1e-8);
     return Number.isSafeInteger(rounded) ? Math.sign(Number(s)) * rounded : NaN;
   };
-  function parse(rows) {
-    const headerIndex = rows.findIndex((row, index) => index < 20 && Object.values(aliases).every(names => row.some(value => names.includes(norm(value)))));
-    if (headerIndex < 0) return {rows:[], errors:["找不到表头。需要部门、姓名、工号、应发合计和实发合计。"]};
+  function parse(rows, { departmentOptional = false } = {}) {
+    const headerIndex = rows.findIndex((row, index) => index < 20 && Object.entries(aliases).every(([key,names]) => (departmentOptional && key === "dept") || row.some(value => names.includes(norm(value)))));
+    if (headerIndex < 0) return {rows:[], errors:["找不到表头。需要" + (departmentOptional ? "" : "部门、") + "姓名、工号、应发合计和实发合计。"]};
     const header = rows[headerIndex].map(norm);
     const col = Object.fromEntries(Object.entries(aliases).map(([key,names]) => [key,header.findIndex(value => names.includes(value))]));
     const deductionColumns = ["扣款合计","扣款金额","合计"];
@@ -61,7 +61,7 @@ const PayrollImport = (() => {
       const gross = cents(row[col.gross]), net = cents(row[col.net]);
       const withheld = deduction === undefined ? gross-net : cents(row[deduction]);
       const line = "第 " + (headerIndex+index+2) + " 行";
-      if (!id || !name || !dept) {errors.push(line+"缺少部门、姓名或工号");return}
+      if (!id || !name || (!departmentOptional && !dept)) {errors.push(line+(departmentOptional ? "缺少姓名或工号" : "缺少部门、姓名或工号"));return}
       if (seen.has(id)) {errors.push(line+"工号重复");return}
       seen.add(id);
       if (![gross,net,withheld].every(Number.isSafeInteger)) {errors.push(line+"应发、扣款或实发金额无效");return}

@@ -1,26 +1,10 @@
 import { classes as c } from './styles'
 import Divider from '@lobehub/ui/es/Divider/index'
-import type { Employee } from '../api/contract'
-import { Button, Department, Heading, Link, Table } from './components'
+import { Button, Heading, Link, Table } from './components'
 import { matching, SearchPanel, type SearchProps } from './employee-search'
 import { recentStandard } from './model'
 import { useWorkspace } from './context'
 
-export function EmployeeDept({ employee }: { employee: Employee }) {
-  const { state, save, notify } = useWorkspace()
-  return (
-    <Department
-      {...employee}
-      onSave={async (dept) => {
-        const next = structuredClone(state)
-        next.employees.find((e) => e.id === employee.id)!.dept = dept
-        if (!(await save(next))) return false
-        notify('员工部门已更新。')
-        return true
-      }}
-    />
-  )
-}
 export function Employees({ search, setSearch }: SearchProps) {
   const { state, show } = useWorkspace()
   const rows = matching(state.employees, search),
@@ -63,15 +47,14 @@ export function Employees({ search, setSearch }: SearchProps) {
           rows={rows.map((e) => [
             e.name,
             e.id,
-            <EmployeeDept key="department" employee={e} />,
-            <Link
-              key="ding-user-id"
-              onClick={() => show({ kind: 'dingUser', id: e.id })}
-            >
-              {e.dingUserId || '设置'}
-            </Link>,
+            e.dept,
+            e.dingUserId || '—',
             recentStandard(e),
             <div key="actions" className="table-row-actions">
+              <Link onClick={() => show({ kind: 'editEmployee', id: e.id })}>
+                编辑
+              </Link>
+              <Divider orientation="vertical" />
               <Link onClick={() => show({ kind: 'history', id: e.id })}>
                 薪资记录
               </Link>

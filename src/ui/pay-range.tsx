@@ -5,8 +5,8 @@ import { InputNumber } from '@lobehub/ui/es/Input/index'
 import { useState, useRef, useCallback } from 'react'
 import type { Employee } from '../api/contract'
 import { useWorkspace } from './context'
-import { MonthPicker, Badge, Table, Totals } from './components'
-import { money, period, periods, shift, revise, sum, statuses } from './model'
+import { MonthPicker, Table, Totals } from './components'
+import { money, period, periods, shift, revise, sum } from './model'
 import { download } from './excel'
 import { classes as c } from './styles'
 
@@ -48,7 +48,7 @@ export function PayRange({ employee }: { employee: Employee }) {
     return { rows, saved, totals, missing: rows.length - saved.length }
   }
   const { rows, saved, totals, missing } = report(first, last)
-  const scope = '按每月最新版工资条汇总，包含待发放记录。'
+  const scope = '按每月最新版薪资台账汇总。'
   function calculate(exportExcel = false) {
     const from = mode === 'recent' ? shift(end, -11) : start
     setRange([from, end])
@@ -90,11 +90,10 @@ export function PayRange({ employee }: { employee: Employee }) {
         ['汇总', ...cols],
         ['合计', ...amounts(data.totals)],
         [],
-        ['工资所属月', ...cols, '工资条状态', '版本'],
+        ['工资所属月', ...cols, '版本'],
         ...data.rows.map((r) => [
           r.month,
           ...amounts(r.slip),
-          r.slip ? statuses[r.slip.status] : '无记录',
           r.slip ? r.revisionNumber! : null,
         ]),
       ],
@@ -205,7 +204,7 @@ export function PayRange({ employee }: { employee: Employee }) {
                 '应发',
                 '应发后扣款',
                 '实发',
-                { title: '工资条', align: 'center' },
+                { title: '台账版本', align: 'center' },
               ]}
               rows={rows.map(({ month: m, slip, version, revisionNumber }) => {
                 const editing = edit?.month === m
@@ -225,7 +224,7 @@ export function PayRange({ employee }: { employee: Employee }) {
                               }
                               if (version?.number !== edit.version) {
                                 setMessage(
-                                  '该月工资条已更新，请取消后重新编辑。',
+                                  '该月薪资记录已更新，请取消后重新编辑。',
                                 )
                                 return
                               }
@@ -333,8 +332,7 @@ export function PayRange({ employee }: { employee: Employee }) {
                       : '—',
                   slip ? (
                     <>
-                      <Badge status={slip.status} />{' '}
-                      {revisionNumber && revisionNumber > 1 && (
+                      {revisionNumber && (
                         <span className={c('muted')}>
                           第 {revisionNumber} 版
                         </span>

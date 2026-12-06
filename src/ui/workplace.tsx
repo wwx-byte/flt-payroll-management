@@ -20,6 +20,7 @@ import { classes as c } from './styles'
 import { Dialogs } from './dialogs'
 import { Dashboard, Analysis, type AnalysisOptions } from './reports'
 import { Employees } from './employees'
+import { SystemSettings } from './system-settings'
 import { Ledger } from './payroll-ledger'
 import { emptySearch } from './employee-search'
 
@@ -108,12 +109,12 @@ function PayrollWorkspace({ page }: { page: Page }) {
       new Map(
         notices.data?.map((n) => [
           n.month + '/' + n.version + '/' + n.employeeId,
-          n.status,
+          n,
         ]),
       ),
     [notices.data],
   )
-  function noticeStatus(month: string, version: number, id: string) {
+  function noticeFor(month: string, version: number, id: string) {
     return noticeMap.get(month + '/' + version + '/' + id)
   }
   useEffect(() => {
@@ -191,7 +192,7 @@ function PayrollWorkspace({ page }: { page: Page }) {
         save,
         show,
         notify,
-        noticeStatus,
+        noticeFor,
         noticesReady: notices.isSuccess,
         noticesFailed: notices.isError,
         refreshNotices: () =>
@@ -202,10 +203,13 @@ function PayrollWorkspace({ page }: { page: Page }) {
         <Dashboard />
       ) : page === 'employees' ? (
         <Employees search={employees} setSearch={searchEmployees} />
+      ) : page === 'settings' ? (
+        <SystemSettings />
       ) : page === 'analysis' ? (
         <Analysis options={analysis} set={setAnalysis} />
       ) : (
         <Ledger
+          key={JSON.stringify([page, month])}
           delivery={page === 'delivery'}
           search={slips}
           setSearch={searchSlips}

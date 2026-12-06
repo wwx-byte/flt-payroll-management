@@ -402,15 +402,15 @@ body:has(.receipt-error) {
   margin: 0;
   color: var(--lobe-color-text-secondary);
 }
-.receipt-preview-frame {
-  display: block;
-  width: 100%;
-  height: 100%;
-  border: 0;
-}
 .receipt-page {
+  box-sizing: border-box;
   width: min(560px, calc(100% - 24px));
-  margin: 24px auto;
+  min-height: 100dvh;
+  margin-inline: auto;
+  padding-block: 24px;
+}
+.receipt-page > .panel {
+  margin-block-end: 0;
 }
 .signature-viewport {
   position: fixed;
@@ -551,6 +551,14 @@ body:has(.receipt-error) {
   }
 }
 
+.content[data-page='delivery'] {
+  box-sizing: border-box;
+}
+#payslip-results .lobe-table-body {
+  /* Lobe Table sets overflow-y: scroll inline whenever there are rows. */
+  overflow-y: auto !important;
+}
+
 .table-row-actions {
   display: inline-flex;
   column-gap: 8px;
@@ -573,9 +581,53 @@ body:has(.receipt-error) {
 .ledger-detail-fields > button {
   justify-self: start;
 }
+.ledger-detail-options[data-closed] {
+  display: none;
+}
 .ledger-detail-row {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) auto;
   align-items: end;
   gap: 8px;
+}
+
+.notice-template {
+  display: grid;
+  gap: 10px;
+  min-width: 0;
+  border: 0;
+  margin: 1rem 0;
+  padding: 0;
+}
+.notice-template legend {
+  font-weight: 600;
+  margin-bottom: 8px;
+}
+.notice-template label {
+  display: grid;
+  gap: 4px;
+}
+.notice-template input,
+.notice-template textarea {
+  width: 100%;
+  box-sizing: border-box;
+  font: inherit;
+  padding: 8px;
+  border: 1px solid var(--line, #ccc);
+  border-radius: 6px;
+}
+.notice-template button {
+  justify-self: start;
+}
+
+.batch-push-list {
+  list-style: none;
+  padding: 0;
+  margin: 12px 0 0;
+  max-height: 50dvh;
+  overflow-y: auto;
+}
+.batch-push-list li {
+  padding-block: 6px;
+  overflow-wrap: anywhere;
 }

@@ -8,7 +8,11 @@ import {
   saveState,
   withdrawSlip,
 } from '../src/server/store.ts'
-import { receipt, previewReceipt } from '../src/server/receipt.ts'
+import {
+  receipt,
+  receiptConfig,
+  previewReceipt,
+} from '../src/server/receipt.ts'
 import { currentSlips } from '../src/api/slip-versions.ts'
 import { latest, revise } from '../src/ui/model.ts'
 import { pushNotice } from '../src/server/ding-notice.ts'
@@ -87,11 +91,11 @@ test('同月按工号更新工资条，保留其他员工的签名、原链接�
         .get(month, row.id).receiptId,
     )
   }
-  function confirm(id) {
+  function confirm(id, action = 'confirm') {
     return receipt(
       new Request('http://localhost/receipt/' + ids.get(id), {
         method: 'POST',
-        body: JSON.stringify({ action: 'confirm', code: id, signature }),
+        body: JSON.stringify({ action, code: id, signature }),
       }),
       ids.get(id),
     )
@@ -117,15 +121,20 @@ test('同月按工号更新工资条，保留其他员工的签名、原链接�
   }
   const changed = {
     ...rows[0],
+    dept: '表内部门',
     details: [
       ['基本工资', 90],
       ['补贴', 10],
     ],
   }
   const same = { ...rows[1], details: [...rows[1].details].reverse() }
+  const profiles = readState()
+  profiles.state.employees.find((e) => e.id === 'A').dept = '调入部门'
+  saveState(profiles.rev, profiles.state)
   const rev = upload([changed, same])
   assert.equal(upload([same]), rev)
   const version = latest(readState().state, month)
+  assert.equal(version.entries.get('A').row.dept, '测试部门')
   assert.deepEqual(
     version.slips.map((s) => [s.id, s.status]),
     [
@@ -143,13 +152,33 @@ test('同月按工号更新工资条，保留其他员工的签名、原链接�
   )
   assert.deepEqual(signedRecord(), signed)
   assert.equal(previewReceipt(month, 1, 'B').current, true)
-  assert.equal((await confirm('A')).status, 409)
+  async function expectUnavailable(id) {
+    const message = '当前工资条暂不可查看，请联系管理员。'
+    assert.deepEqual(receiptConfig(ids.get(id)), {
+      error: message,
+      status: 410,
+    })
+    for (const action of ['view', 'confirm']) {
+      const response = await confirm(id, action)
+      assert.equal(response.status, 410)
+      assert.equal(await response.text(), message)
+    }
+  }
+  await expectUnavailable('A')
+  await assert.rejects(
+    pushNotice({ month, version: 1, employeeId: 'A', expectedUserId: 'A' }),
+    /工资条版本已变化/,
+  )
   assert.equal((await confirm('C')).status, 200)
   const edit = readState()
   saveState(
     edit.rev,
     revise(edit.state, month, 'B', { gross: 12300, net: 12300, withheld: 0 }),
   )
+  await expectUnavailable('B')
+  database().exec('UPDATE system_settings SET verify_receipt_user=0 WHERE id=1')
+  await expectUnavailable('B')
+  database().exec('UPDATE system_settings SET verify_receipt_user=1 WHERE id=1')
   assert.equal(previewReceipt(month, 1, 'B').current, false)
   assert.deepEqual(signedRecord(), signed)
   assert.equal(previewReceipt(month, 1, 'C').signed, true)
@@ -173,4 +202,20 @@ test('同月按工号更新工资条，保留其他员工的签名、原链接�
     withdrawSlip({ month, version: 2, employeeId: 'A' }).status,
     'draft',
   )
+  const next = readState()
+  next.state.batches.push({
+    month: '2027-01',
+    versions: [
+      {
+        number: 1,
+        source: 'next.xlsx',
+        createdAt: new Date().toISOString(),
+        slips: [changed],
+      },
+    ],
+  })
+  saveState(next.rev, next.state)
+  const saved = readState().state
+  assert.equal(latest(saved, '2027-01').entries.get('A').row.dept, '调入部门')
+  assert.equal(latest(saved, month).entries.get('A').row.dept, '测试部门')
 })

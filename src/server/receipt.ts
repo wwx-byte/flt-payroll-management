@@ -1,11 +1,13 @@
 import { ORPCError } from '@orpc/server'
 import {
   clientReceiptErrors,
+  safeSdkError,
+  slipTitle,
   unavailableMessage,
 } from '../api/receipt-message.ts'
-import type { Slip } from '../api/contract.ts'
+import type { Slip, Confirmation } from '../api/contract.ts'
 import { appToken } from './ding-notice.ts'
-import { database } from './store.ts'
+import { database, systemSettings } from './store.ts'
 import { signatureSchema } from '../api/signature.ts'
 import { limitedBody } from './body.ts'
 
@@ -42,6 +44,7 @@ function employeeSlip(slip: Slip) {
   }
 }
 export type SlipDetailsData = {
+  confirmation?: Confirmation | null
   month: string
   version: number
   current: boolean
@@ -57,6 +60,45 @@ export type SlipDetailsData = {
     | 'sourceEmployeeId'
     | 'correction'
   > & { sentAt?: unknown }
+}
+
+export function readConfirmation(
+  month: string,
+  version: number,
+  employeeId: string,
+): Confirmation | null {
+  const record = database()
+    .prepare(`SELECT coalesce(c.confirmedAt,r.extra->>'$.signature.at') AS confirmedAt,
+    coalesce(c.signature,r.extra->'$.signature') AS signature,c.recipient
+    FROM payslip p JOIN payslip_receipt c USING(payslip_id) LEFT JOIN payroll_revision r USING(revision_id)
+    WHERE p.month=? AND p.version=? AND p.employeeId=? AND p.active=1`)
+    .get(month, version, employeeId)
+  if (!record) return null
+  let signature = null
+  let signatureImage: string | undefined
+  if (typeof record.signature === 'string') {
+    try {
+      const value = JSON.parse(record.signature)
+      const parsed = signatureSchema.safeParse(value?.strokes ?? value)
+      if (parsed.success) signature = parsed.data
+      else if (
+        typeof value?.image === 'string' &&
+        /^data:image\/png;base64,iVBORw0KGgo[A-Za-z0-9+/]*={0,2}$/.test(
+          value.image,
+        )
+      )
+        signatureImage = value.image
+    } catch {
+      /* Historical entries may only have a signed status. */
+    }
+  }
+  return {
+    confirmedAt:
+      typeof record.confirmedAt === 'string' ? record.confirmedAt : null,
+    verified: !!record.recipient,
+    ...(signatureImage ? { signatureImage } : {}),
+    signature,
+  }
 }
 
 export function previewReceipt(
@@ -78,12 +120,24 @@ export function previewReceipt(
     current: !!row.current,
     row: employeeSlip(slip),
     signed: slip.status === 'signed',
+    confirmation:
+      slip.status === 'signed'
+        ? readConfirmation(month, version, employee)
+        : null,
   }
 }
 
-function isWithdrawn(id: string, notice?: { status?: unknown }) {
+function employeeNotice(id: string) {
+  return database()
+    .prepare(`SELECT n.payslip_id,n.revision_id,n.month,n.version,n.employeeId,n.recipient,n.status,n.confirmedAt,
+    EXISTS(SELECT 1 FROM current_payroll_revision r WHERE r.revision_id=n.revision_id) AS current
+    FROM ding_notice n WHERE n.receiptId=? AND (n.status IN ('unknown','accepted','withdrawn') OR n.published_at IS NOT NULL)`)
+    .get(id)
+}
+
+function isUnavailable(id: string, notice: ReturnType<typeof employeeNotice>) {
   return notice
-    ? notice.status === 'withdrawn'
+    ? notice.status === 'withdrawn' || !notice.current
     : !!database()
         .prepare(
           'SELECT 1 FROM withdrawn_receipt WHERE receiptId=? UNION ALL SELECT 1 FROM payslip WHERE receiptId=? AND active=0',
@@ -104,52 +158,7 @@ function authFailure(
   return new Response(message + '（' + stage + '）', { status })
 }
 
-export async function receipt(request: Request, id: string) {
-  const db = database()
-  const find = db.prepare(
-    "SELECT payslip_id,revision_id,month,version,employeeId,recipient,status,confirmedAt FROM ding_notice WHERE receiptId=? AND (status IN ('unknown','accepted','withdrawn') OR published_at IS NOT NULL)",
-  )
-  const notice = find.get(id)
-  if (isWithdrawn(id, notice))
-    return new Response(unavailableMessage, { status: 410 })
-  if (!notice) return new Response('通知不存在。', { status: 404 })
-  if (request.method !== 'POST') return new Response(null, { status: 405 })
-  const body = await limitedBody(request, 128 * 1024)
-  let fields
-  try {
-    fields = JSON.parse(body?.toString() || '')
-  } catch {
-    return new Response('请求无效。', { status: 400 })
-  }
-  if (
-    fields?.action === 'clientError' &&
-    typeof fields.stage === 'string' &&
-    Object.hasOwn(clientReceiptErrors, fields.stage)
-  ) {
-    const errorCode =
-      fields.stage === 'AUTH_CODE' && Number.isSafeInteger(fields.errorCode)
-        ? fields.errorCode
-        : undefined
-    console.warn(
-      '[receipt] client',
-      new Date().toISOString(),
-      JSON.stringify({ stage: fields.stage, errorCode }),
-    )
-    return new Response(null, { status: 204 })
-  }
-  if (
-    !fields ||
-    !['view', 'confirm'].includes(fields.action) ||
-    typeof fields.code !== 'string' ||
-    !fields.code
-  )
-    return new Response('请求无效。', { status: 400 })
-  const signature =
-    fields.action === 'confirm'
-      ? signatureSchema.safeParse(fields.signature)
-      : undefined
-  if (signature && !signature.success)
-    return new Response('请先手写签名再提交。', { status: 400 })
+async function receiptUser(code: string) {
   let token: string
   try {
     token = await appToken()
@@ -162,7 +171,6 @@ export async function receipt(request: Request, id: string) {
       503,
     )
   }
-  let user: string
   try {
     const res = await fetch(
       'https://oapi.dingtalk.com/topapi/v2/user/getuserinfo?access_token=' +
@@ -170,7 +178,7 @@ export async function receipt(request: Request, id: string) {
       {
         method: 'POST',
         headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ code: fields.code }),
+        body: JSON.stringify({ code }),
         signal: AbortSignal.timeout(10000),
         redirect: 'error',
       },
@@ -200,7 +208,7 @@ export async function receipt(request: Request, id: string) {
         '钉钉未返回员工身份，请联系管理员。',
         503,
       )
-    user = result.result.userid
+    return result.result.userid as string
   } catch (error) {
     if (error instanceof SyntaxError)
       return authFailure(
@@ -220,6 +228,70 @@ export async function receipt(request: Request, id: string) {
       503,
     )
   }
+}
+
+export async function receipt(request: Request, id: string) {
+  const db = database()
+  const notice = employeeNotice(id)
+  if (isUnavailable(id, notice))
+    return new Response(unavailableMessage, { status: 410 })
+  if (!notice) return new Response('通知不存在。', { status: 404 })
+  if (request.method !== 'POST') return new Response(null, { status: 405 })
+  const body = await limitedBody(request, 128 * 1024)
+  let fields
+  try {
+    fields = JSON.parse(body?.toString() || '')
+  } catch {
+    return new Response('请求无效。', { status: 400 })
+  }
+  if (
+    fields?.action === 'clientError' &&
+    typeof fields.stage === 'string' &&
+    Object.hasOwn(clientReceiptErrors, fields.stage)
+  ) {
+    const diagnostic =
+      fields.stage === 'AUTH_CODE' || fields.stage === 'AUTH_CODE_TIMEOUT'
+        ? {
+            jsApi: ['modern', 'legacy'].includes(fields.jsApi)
+              ? fields.jsApi
+              : undefined,
+            failure: [
+              'fail_callback',
+              'empty_code',
+              'invoke_exception',
+              'timeout',
+            ].includes(fields.failure)
+              ? fields.failure
+              : undefined,
+            ...safeSdkError({
+              errorCode: fields.errorCode,
+              errorMessage: fields.errorMessage,
+            }),
+          }
+        : undefined
+    console.warn(
+      '[receipt] client',
+      new Date().toISOString(),
+      JSON.stringify({ stage: fields.stage, ...diagnostic }),
+    )
+    return new Response(null, { status: 204 })
+  }
+  const { verifyReceiptUser } = systemSettings()
+  if (
+    !fields ||
+    !['view', 'confirm'].includes(fields.action) ||
+    (verifyReceiptUser && (typeof fields.code !== 'string' || !fields.code))
+  )
+    return new Response('请求无效。', { status: 400 })
+  const signature =
+    fields.action === 'confirm'
+      ? signatureSchema.safeParse(fields.signature)
+      : undefined
+  if (signature && !signature.success)
+    return new Response('请先手写签名再提交。', { status: 400 })
+  const identity = verifyReceiptUser ? await receiptUser(fields.code) : null
+  if (identity instanceof Response) return identity
+  const user = identity
   // Keep the identity and latest-version checks in the same transaction as the receipt.
   db.exec(fields.action === 'confirm' ? 'BEGIN IMMEDIATE' : 'BEGIN')
   try {
@@ -231,26 +303,26 @@ export async function receipt(request: Request, id: string) {
     throw error
   }
   function finish(action: string) {
-    const row = find.get(id)
-    if (isWithdrawn(id, row))
+    const row = employeeNotice(id)
+    if (isUnavailable(id, row))
       return new Response(unavailableMessage, { status: 410 })
-    if (!row || user !== row.recipient)
-      return authFailure('RECIPIENT_MISMATCH', '仅收件人本人可查看。', 403)
-    const binding = db
-      .prepare(`SELECT e.ding_user_id FROM payroll_revision r JOIN payroll_entry p USING(entry_id)
+    if (!row) return new Response('通知不存在。', { status: 404 })
+    if (verifyReceiptUser || systemSettings().verifyReceiptUser) {
+      if (!user || user !== row.recipient)
+        return authFailure('RECIPIENT_MISMATCH', '仅收件人本人可查看。', 403)
+      const binding = db
+        .prepare(`SELECT e.ding_user_id FROM payroll_revision r JOIN payroll_entry p USING(entry_id)
       JOIN employee e USING(employee_key) WHERE r.revision_id=?`)
-      .get(row.revision_id)
-    if (binding?.ding_user_id !== user)
-      return authFailure('BINDING_CHANGED', '员工绑定已变更。', 403)
+        .get(row.revision_id)
+      if (binding?.ding_user_id !== user)
+        return authFailure('BINDING_CHANGED', '员工绑定已变更。', 403)
+    }
     const slip = previewReceipt(
       String(row.month),
       Number(row.version),
       String(row.employeeId),
     )
     if (!slip) return new Response('工资条不存在。', { status: 404 })
-    const current = slip.current
-    if (action === 'confirm' && !current)
-      return new Response('此版本已更新，请从最新通知确认。', { status: 409 })
     let confirmedAt = row.confirmedAt
     if (action === 'confirm' && !confirmedAt && !slip.signed) {
       confirmedAt = new Date().toISOString()
@@ -262,8 +334,17 @@ export async function receipt(request: Request, id: string) {
       month: row.month,
       version: slip.version,
       row: slip.row,
-      current,
+      current: slip.current,
       signed: slip.signed || !!confirmedAt,
+      confirmation:
+        slip.confirmation ??
+        (confirmedAt
+          ? readConfirmation(
+              String(row.month),
+              Number(row.version),
+              String(row.employeeId),
+            )
+          : null),
       confirmedAt,
     })
   }
@@ -275,13 +356,13 @@ export function receiptConfig(id: string) {
       error: '工资条链接无效，请联系管理员。',
       status: 400,
     }
-  const notice = database()
-    .prepare(
-      "SELECT status FROM ding_notice WHERE receiptId=? AND (status IN ('unknown','accepted','withdrawn') OR published_at IS NOT NULL)",
-    )
-    .get(id)
-  if (isWithdrawn(id, notice)) return { error: unavailableMessage, status: 410 }
+  const notice = employeeNotice(id)
+  if (isUnavailable(id, notice))
+    return { error: unavailableMessage, status: 410 }
   if (!notice) return { error: '通知不存在，请联系管理员。', status: 404 }
+  const title = slipTitle(String(notice.month))
+  if (!systemSettings().verifyReceiptUser)
+    return { verifyReceiptUser: false as const, title }
   const corpId = process.env.DINGTALK_CORP_ID
   if (!corpId?.trim())
     return {
@@ -296,5 +377,5 @@ export function receiptConfig(id: string) {
       error: '当前缺少 DINGTALK_APP_KEY 配置，请联系管理员。',
       status: 503,
     }
-  return { corpId, clientId }
+  return { verifyReceiptUser: true as const, corpId, clientId, title }
 }

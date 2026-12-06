@@ -1,7 +1,10 @@
-import { currentSlips } from '../api/slip-versions.ts'
 import { randomUUID } from 'node:crypto'
 import { ORPCError } from '@orpc/server'
-import { database, readState } from './store.ts'
+import {
+  database,
+  currentPayrollRevision,
+  readNoticeTemplate,
+} from './store.ts'
 
 let token: { value: string; until: number } | undefined
 class UpstreamHttpError extends Error {
@@ -165,20 +168,19 @@ export async function pushNotice(input: {
   let receiptUrl = origin + '/receipt/' + receiptId
   db.exec('BEGIN IMMEDIATE')
   try {
-    const { state } = readState()
-    const employee = state.employees.find((e) => e.id === employeeId)
-    const entry = currentSlips(
-      state.batches.find((b) => b.month === month),
-    ).get(employeeId)
-    if (
-      !employee ||
-      employee.dingUserId !== expectedUserId ||
-      entry?.version.number !== version
-    )
+    const entry = currentPayrollRevision(month, employeeId)
+    if (entry?.version !== version)
+      throw new ORPCError('CONFLICT', {
+        message: '工资条版本已变化，请刷新核对。',
+      })
+    const employee = db
+      .prepare('SELECT ding_user_id FROM employee WHERE number=?')
+      .get(employeeId)
+    if (employee?.ding_user_id !== expectedUserId)
       throw new ORPCError('CONFLICT', {
         message: '收件人或工资条版本已变化，请刷新核对。',
       })
-    if (entry.row.status === 'signed')
+    if (entry.status === 'signed')
       throw new ORPCError('CONFLICT', {
         message: '工资条已确认，无法再次提醒或推送。',
       })
@@ -214,12 +216,23 @@ export async function pushNotice(input: {
         .get(...key)
       if (
         prior &&
-        !['failed', 'withdrawn', 'legacy'].includes(String(prior.status))
+        !['generated', 'failed', 'withdrawn', 'legacy'].includes(
+          String(prior.status),
+        )
       )
         throw new ORPCError('CONFLICT', {
           message: '该通知已提交，请刷新后查看。',
         })
-      if (
+      if (prior?.status === 'generated') {
+        publicationId = Number(prior.payslip_id)
+        db.prepare(
+          "UPDATE payslip SET status='unknown',recipient=?,receiptId=?,receiptUrl=?,published_at=CURRENT_TIMESTAMP,sendingUntil=? WHERE payslip_id=?",
+        ).run(expectedUserId, receiptId, receiptUrl, lease, publicationId)
+        db.prepare(
+          "UPDATE payroll_revision SET status='sent' WHERE revision_id=? AND status='draft'",
+        ).run(prior.revision_id)
+        db.exec('UPDATE payroll_meta SET rev=rev+1 WHERE id=1')
+      } else if (
         prior?.status === 'failed' &&
         prior.recipient === expectedUserId &&
         prior.receiptId
@@ -268,6 +281,13 @@ export async function pushNotice(input: {
     task = null
   let code: string | undefined
   try {
+    const template = readNoticeTemplate()
+    const render = (text: string) =>
+      text
+        .replaceAll('{年}', String(year))
+        .replaceAll('{月}', String(monthNumber))
+    const cardUrl = new URL(receiptUrl)
+    cardUrl.searchParams.set('showmenu', 'false')
     const accessToken = await appToken()
     const data = await post(
       'https://oapi.dingtalk.com/topapi/message/corpconversation/asyncsend_v2?access_token=' +
@@ -279,14 +299,10 @@ export async function pushNotice(input: {
         msg: {
           msgtype: 'action_card',
           action_card: {
-            title:
-              `${year}年${monthNumber}月工资条` +
-              (input.reminder ? '签收提醒' : ''),
-            single_title: '查看并确认',
-            single_url: receiptUrl,
-            markdown: input.reminder
-              ? `您 ${year} 年 ${monthNumber} 月的工资条尚未确认，请打开原工资条核对并签收。`
-              : `您 ${year} 年 ${monthNumber} 月的工资条已发放，请核对并确认。`,
+            title: render(template.title),
+            single_title: render(template.button),
+            single_url: cardUrl.href,
+            markdown: render(template.body),
           },
         },
       },

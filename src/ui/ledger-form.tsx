@@ -33,6 +33,7 @@ function DetailNameSelect({
         aria-label="项目名称"
         showSearch
         placeholder="搜索或选择项目"
+        popupClassName="ledger-detail-options"
         listHeight={224}
         value={custom ? 0 : value || null}
         options={options}
@@ -65,9 +66,9 @@ export function LedgerForm({
   const { state, save, show, notify } = useWorkspace()
   const row = entry?.row
   const entries = latest(state, month)?.entries
-  const employees = state.employees.filter((e) => !entries?.has(e.id))
+  const employees = state.employees
   const [id, setId] = useState(row?.id ?? '')
-  const [dept, setDept] = useState(row?.dept ?? '')
+  const employee = employees.find((e) => e.id === id)
   const [grossText, setGross] = useState(
     row ? (row.gross / 100).toFixed(2) : '',
   )
@@ -97,14 +98,7 @@ export function LedgerForm({
     withheld = cents(withheldText)
   const sameAmounts = row && gross === row.gross && withheld === row.withheld
   const net = sameAmounts ? row.net : gross - withheld
-  if (!entry && !employees.length)
-    return (
-      <p>
-        {state.employees.length
-          ? '本月所有在档员工均已有工资条。'
-          : '请先在员工薪资档案中新增员工。'}
-      </p>
-    )
+  if (!entry && !employees.length) return <p>请先在员工薪资档案中新增员工。</p>
   return (
     <form
       className={c('form-grid')}
@@ -113,12 +107,10 @@ export function LedgerForm({
         if (busy) return
         if (!id) return setError('请选择员工。')
         if (entries?.get(id)?.version.number !== entry?.version)
-          return setError('该员工本月工资条已更新，请关闭后重新打开。')
-        if (!state.employees.some((e) => e.id === id))
-          return setError('该员工档案已变更，请重新选择。')
+          return setError('该员工本月薪资记录已更新，请关闭后重新打开。')
+        if (!employee) return setError('该员工档案已变更，请重新选择。')
         if (![gross, withheld, net].every(Number.isSafeInteger))
           return setError('请输入有效金额，最多两位小数。')
-        const department = dept.trim()
         const details: Slip['details'] = []
         for (const line of lines) {
           if (!line.label.trim())
@@ -139,25 +131,15 @@ export function LedgerForm({
         }
         const detailsChanged =
           JSON.stringify(details) !== JSON.stringify(row?.details ?? [])
-        if (sameAmounts && department === row.dept && !detailsChanged)
-          return show(null)
+        if (sameAmounts && !detailsChanged) return show(null)
         const change = sameAmounts
-          ? { dept: department }
-          : { dept: department, gross, withheld, net }
+          ? { details }
+          : { gross, withheld, net, ...(detailsChanged ? { details } : {}) }
         setBusy(true)
         try {
-          if (
-            await save(
-              revise(
-                state,
-                month,
-                id,
-                detailsChanged ? { ...change, details } : change,
-              ),
-            )
-          ) {
+          if (await save(revise(state, month, id, change))) {
             show(null)
-            notify(entry ? '工资条已更新。' : '工资条已新增。')
+            notify(entry ? '薪资记录已更新。' : '薪资记录已新增。')
           }
         } finally {
           setBusy(false)
@@ -176,23 +158,23 @@ export function LedgerForm({
             value={id || null}
             showSearch
             placeholder="搜索姓名或工号"
-            options={employees.map((e) => ({
-              value: e.id,
-              label: e.name + ' · ' + e.id,
-            }))}
+            options={employees.map((e) => {
+              const recorded = entries?.has(e.id) ?? false
+              return {
+                value: e.id,
+                label:
+                  e.name + ' · ' + e.id + (recorded ? '（本月已有记录）' : ''),
+                disabled: recorded,
+              }
+            })}
             onChange={(value) => {
               if (typeof value !== 'string') return
               setId(value)
-              setDept(employees.find((e) => e.id === value)?.dept ?? '')
               setError('')
             }}
           />
         </label>
       )}
-      <label>
-        本月部门
-        <Input value={dept} onChange={(e) => setDept(e.target.value)} />
-      </label>
       <label>
         应发（元）
         <Input
@@ -264,7 +246,7 @@ export function LedgerForm({
       </fieldset>
       {error && <FormError message={error} />}
       <div className={c('actions')}>
-        <Button htmlType="submit" type="primary" loading={busy}>
+        <Button htmlType="submit" type="primary" disabled={!id} loading={busy}>
           保存
         </Button>
       </div>

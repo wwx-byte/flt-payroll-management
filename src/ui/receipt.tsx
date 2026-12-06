@@ -1,6 +1,9 @@
 import {
   clientReceiptErrors,
   dingTalkSdkUrl,
+  safeSdkError,
+  type AuthApi,
+  type AuthFailure,
   type ClientReceiptError,
   unavailableMessage,
 } from '../api/receipt-message'
@@ -9,7 +12,6 @@ import { Button } from '@lobehub/ui/es/Button/index'
 import type { Signature } from '../api/signature'
 import { SignaturePad } from './signature-pad'
 import type { SlipDetailsData } from '../server/receipt'
-import { slipTitle } from './model'
 import { SlipDetails } from './slip-details'
 import { loadPayrollParser } from './excel'
 import { classes as c } from './styles'
@@ -26,7 +28,7 @@ type DingTalk = {
         corpId: string
         onSuccess: (result: { code: string }) => void
         onFail: (error: unknown) => void
-      }) => void
+      }) => void | Promise<{ code?: string } | void>
     }
   }
   requestAuthCode?: (options: {
@@ -34,7 +36,7 @@ type DingTalk = {
     clientId: string
     success: (result: { code: string }) => void
     fail: (error: unknown) => void
-  }) => void
+  }) => void | Promise<{ code?: string } | void>
 }
 declare global {
   interface Window {
@@ -45,102 +47,163 @@ type ReceiptData = SlipDetailsData & {
   signed: boolean
 }
 
-function clientFailure(stage: ClientReceiptError, error?: unknown) {
-  const sdkCode =
-    stage === 'AUTH_CODE' &&
-    typeof error === 'object' &&
-    error !== null &&
-    'errorCode' in error
-      ? error.errorCode
-      : undefined
-  const errorCode =
-    typeof sdkCode === 'number' && Number.isSafeInteger(sdkCode)
-      ? sdkCode
+class ReceiptTimeout extends Error {
+  constructor(readonly stage: ClientReceiptError) {
+    super(stage)
+  }
+}
+
+function withTimeout<T>(operation: Promise<T>, stage: ClientReceiptError) {
+  let timer: number
+  return Promise.race([
+    operation,
+    new Promise<never>((_, reject) => {
+      timer = window.setTimeout(() => reject(new ReceiptTimeout(stage)), 15000)
+    }),
+  ]).finally(() => window.clearTimeout(timer))
+}
+
+function clientFailure(
+  stage: ClientReceiptError,
+  auth?: {
+    jsApi: AuthApi
+    failure: AuthFailure
+  },
+  error?: unknown,
+) {
+  const diagnostic =
+    (stage === 'AUTH_CODE' || stage === 'AUTH_CODE_TIMEOUT') && auth
+      ? { ...auth, ...(stage === 'AUTH_CODE' ? safeSdkError(error) : {}) }
       : undefined
   void fetch(location.pathname, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ action: 'clientError', stage, errorCode }),
+    body: JSON.stringify({ action: 'clientError', stage, ...diagnostic }),
   }).catch(() => {})
-  return (
-    clientReceiptErrors[stage] +
-    '（' +
-    [stage, errorCode].filter((v) => v !== undefined).join(' / ') +
-    '）'
-  )
+  return clientReceiptErrors[stage]
 }
 
 export function Receipt({
+  title,
   corpId,
   clientId,
 }: {
-  corpId: string
-  clientId: string
+  title: string
+  corpId?: string
+  clientId?: string
 }) {
   const [unavailable, setUnavailable] = useState(false)
-  const [status, setStatus] = useState('正在验证钉钉身份…')
+  const [status, setStatus] = useState('正在读取工资条…')
   const [slip, setSlip] = useState<ReceiptData>()
   const [busy, setBusy] = useState(true)
   const load = useCallback(
     async (action: 'view' | 'confirm', signature?: Signature) => {
       setBusy(true)
       let stage: ClientReceiptError = 'SDK_UNAVAILABLE'
+      let auth: { jsApi: AuthApi; failure: AuthFailure } | undefined
       try {
-        const dd = window.dd!
-        const modern = dd.requestAuthCode
-        const legacy = dd.runtime?.permission?.requestAuthCode
-        // The SDK can expose a method even when the native client is too old.
-        const capabilities = await dd.checkJsApi?.({
-          jsApiList: ['requestAuthCode', 'runtime.permission.requestAuthCode'],
-        })
-        const useModern = modern && capabilities?.requestAuthCode !== false
-        if (
-          !useModern &&
-          (!legacy ||
-            capabilities?.['runtime.permission.requestAuthCode'] === false)
-        )
-          throw Error()
-        stage = 'AUTH_CODE'
-        const code = await new Promise<string>((resolve, reject) => {
-          const success = (result: { code: string }) => resolve(result?.code)
-          if (useModern) modern({ corpId, clientId, success, fail: reject })
-          else legacy!({ corpId, onSuccess: success, onFail: reject })
-        })
-        if (!code) throw Error()
+        let code: string | undefined
+        if (corpId && clientId) {
+          const dd = window.dd!
+          const modern = dd.requestAuthCode
+          const legacy = dd.runtime?.permission?.requestAuthCode
+          // The SDK can expose a method even when the native client is too old.
+          const capabilities = await withTimeout(
+            Promise.resolve(
+              dd.checkJsApi?.({
+                jsApiList: [
+                  'requestAuthCode',
+                  'runtime.permission.requestAuthCode',
+                ],
+              }),
+            ),
+            'SDK_CHECK_TIMEOUT',
+          )
+          const useModern = modern && capabilities?.requestAuthCode !== false
+          if (
+            !useModern &&
+            (!legacy ||
+              capabilities?.['runtime.permission.requestAuthCode'] === false)
+          )
+            throw Error()
+          stage = 'AUTH_CODE'
+          const jsApi = useModern ? 'modern' : 'legacy'
+          auth = { jsApi, failure: 'invoke_exception' }
+          const result = await withTimeout(
+            new Promise<{ code?: string } | undefined>((resolve, reject) => {
+              const fail = (error: unknown) => {
+                auth = { jsApi, failure: 'fail_callback' }
+                reject(error)
+              }
+              const call = useModern
+                ? modern({ corpId, clientId, success: resolve, fail })
+                : legacy!({ corpId, onSuccess: resolve, onFail: fail })
+              if (call && typeof call.then === 'function')
+                void call.then((value) => {
+                  if (value) resolve(value)
+                }, reject)
+            }),
+            'AUTH_CODE_TIMEOUT',
+          )
+          code = result?.code
+          if (typeof code !== 'string' || !code.trim()) {
+            auth = { jsApi, failure: 'empty_code' }
+            throw Error()
+          }
+        }
         stage = 'RECEIPT_NETWORK'
-        const response = await fetch(location.pathname, {
-          method: 'POST',
-          headers: { 'content-type': 'application/json' },
-          body: JSON.stringify({ action, code, signature }),
-        })
-        stage = 'RECEIPT_RESPONSE'
-        if (!response.ok) {
-          if (response.status === 410) {
+        const controller = new AbortController()
+        const networkTimer = window.setTimeout(() => controller.abort(), 30000)
+        let data: ReceiptData
+        try {
+          const response = await fetch(location.pathname, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ action, code, signature }),
+            signal: controller.signal,
+          })
+          stage = 'RECEIPT_RESPONSE'
+          if (!response.ok) {
+            if (response.status === 410) {
+              setSlip(undefined)
+              setUnavailable(true)
+              return
+            }
+            if (!response.headers.get('content-type')?.startsWith('text/plain'))
+              throw Error()
+            const message = [401, 403, 503].includes(response.status)
+              ? unavailableMessage
+              : await response.text()
+            if (
+              action === 'confirm' &&
+              (response.status === 400 || response.status >= 500)
+            ) {
+              return message
+            }
             setSlip(undefined)
-            setUnavailable(true)
+            setStatus(message)
             return
           }
-          if (!response.headers.get('content-type')?.startsWith('text/plain'))
-            throw Error()
-          const message = await response.text()
-          if (
-            action === 'confirm' &&
-            (response.status === 400 || response.status >= 500)
-          ) {
-            return message
-          }
+          data = await response.json()
+        } finally {
+          window.clearTimeout(networkTimer)
+        }
+        if (!data?.row || typeof data.signed !== 'boolean') throw Error()
+        if (data.current === false) {
           setSlip(undefined)
-          setStatus(message)
+          setUnavailable(true)
           return
         }
-        const data: ReceiptData = await response.json()
-        if (!data?.row || typeof data.signed !== 'boolean') throw Error()
         stage = 'RECEIPT_ASSET'
-        await loadPayrollParser()
+        await withTimeout(loadPayrollParser(), stage)
         setSlip(data)
         setStatus('')
       } catch (error) {
-        const message = clientFailure(stage, error)
+        if (error instanceof ReceiptTimeout) {
+          stage = error.stage
+          if (auth && stage === 'AUTH_CODE_TIMEOUT') auth.failure = 'timeout'
+        }
+        const message = clientFailure(stage, auth, error)
         if (action === 'confirm') return message
         setSlip(undefined)
         setStatus(message)
@@ -151,30 +214,61 @@ export function Receipt({
     [corpId, clientId],
   )
   useEffect(() => {
-    function fail(stage: ClientReceiptError) {
-      setStatus(clientFailure(stage))
-      setBusy(false)
-    }
-    function start() {
-      const dd = window.dd
-      if (dd?.env?.platform === 'notInDingTalk') return fail('OUTSIDE_DINGTALK')
-      if (!dd?.ready) return fail('SDK_UNAVAILABLE')
-      dd.ready(() => void load('view'))
+    let active = true
+    if (!corpId) {
+      queueMicrotask(() => {
+        if (active) void load('view')
+      })
+      return () => {
+        active = false
+      }
     }
     const script = document.createElement('script')
     script.src = dingTalkSdkUrl
-    script.onload = start
-    script.onerror = () => fail('SDK_LOAD')
-    document.head.append(script)
+    async function start() {
+      let stage: ClientReceiptError = 'SDK_LOAD'
+      try {
+        await withTimeout(
+          new Promise<void>((resolve, reject) => {
+            script.onload = () => resolve()
+            script.onerror = () => reject(Error())
+            document.head.append(script)
+          }),
+          'SDK_LOAD_TIMEOUT',
+        )
+        if (!active) return
+        stage = 'SDK_UNAVAILABLE'
+        const dd = window.dd
+        if (dd?.env?.platform === 'notInDingTalk') {
+          stage = 'OUTSIDE_DINGTALK'
+          throw Error()
+        }
+        if (!dd?.ready) throw Error()
+        await withTimeout(
+          new Promise<void>((resolve) => dd.ready(resolve)),
+          'SDK_READY_TIMEOUT',
+        )
+        if (active) await load('view')
+      } catch (error) {
+        if (!active) return
+        setStatus(
+          clientFailure(error instanceof ReceiptTimeout ? error.stage : stage),
+        )
+        setBusy(false)
+      }
+    }
+    void start()
     return () => {
+      active = false
       script.onload = null
       script.onerror = null
       script.remove()
     }
-  }, [load])
+  }, [load, corpId])
   if (unavailable) return <ReceiptError message={unavailableMessage} />
   return (
     <ReceiptContent
+      title={title}
       slip={slip}
       signed={!!slip?.signed}
       status={status}
@@ -185,12 +279,14 @@ export function Receipt({
 }
 
 export function ReceiptContent({
+  title,
   slip,
   signed,
   status,
   busy = false,
   onSubmit,
 }: {
+  title: string
   slip?: SlipDetailsData
   signed: boolean
   status?: string
@@ -214,13 +310,13 @@ export function ReceiptContent({
     )
   const message =
     status ||
-    (slip && !slip.current && !signed ? '此版本已更新，请从最新通知查看。' : '')
+    (slip && !slip.current && !signed ? '请从最新工资条通知进入签收。' : '')
   return (
     <main className="receipt-page">
       <section className={c('panel')}>
-        <h1>{slip ? slipTitle(slip.month) : '工资条'}</h1>
+        <h1>{title}</h1>
         {message && <p role="status">{message}</p>}
-        {slip && <SlipDetails {...slip} showMonth={false} confirmed={signed} />}
+        {slip && <SlipDetails {...slip} employeeView confirmed={signed} />}
         {slip?.current && !signed && (
           <footer className="receipt-actions">
             <Button

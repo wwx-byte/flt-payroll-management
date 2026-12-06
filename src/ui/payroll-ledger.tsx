@@ -7,30 +7,23 @@ import { Button as LobeButton } from '@lobehub/ui/es/Button/index'
 import { useMutation } from '@tanstack/react-query'
 import { payrollClient } from '../api/client'
 import type { Slip, Version } from '../api/contract'
-import {
-  Badge,
-  Button,
-  Department,
-  Heading,
-  Link,
-  Month,
-  Table,
-} from './components'
+import { Badge, Button, Heading, Link, Month, Table } from './components'
+import { BatchPush, usePushSelection } from './batch-push'
 import { matching, SearchPanel, type SearchProps } from './employee-search'
-import { latest, money, period, revise, statuses, sum } from './model'
+import { latest, money, period, statuses, sum } from './model'
 import { classes as c } from './styles'
 import { useWorkspace } from './context'
 
 export function SlipTable({
   rows,
   version,
-  delivery,
   empty,
+  selection,
   showTotal,
 }: {
+  selection?: ReturnType<typeof usePushSelection>
   rows: Slip[]
   version?: ReturnType<typeof latest>
-  delivery: boolean
   showTotal?: (total: number) => string
   empty?: string
 }) {
@@ -38,10 +31,9 @@ export function SlipTable({
     show,
     state,
     month,
-    save,
     notify,
     page,
-    noticeStatus,
+    noticeFor,
     noticesReady,
     noticesFailed,
     refreshNotices,
@@ -91,7 +83,7 @@ export function SlipTable({
   })
   function sendButton(row: Slip, version: Version, revisionNumber: number) {
     const user = state.employees.find((e) => e.id === row.id)?.dingUserId
-    const status = version && noticeStatus(month, version.number, row.id)
+    const status = version && noticeFor(month, version.number, row.id)?.status
     const reminder = status === 'accepted' || status === 'unknown'
     const confirmed = row.status === 'signed' || status === 'confirmed'
     const blocked = !user || !noticesReady || push.isPending || confirmed
@@ -111,21 +103,20 @@ export function SlipTable({
             })
         }}
       >
-        {confirmed
-          ? '员工已确认'
-          : reminder
-            ? '再次提醒'
-            : noticesFailed
-              ? '通知状态读取失败'
-              : status === 'failed'
-                ? '重试推送'
-                : '钉钉推送'}
+        钉钉推送
       </LobeButton>
     )
-    return user || confirmed ? (
+    const tip = confirmed
+      ? '员工已确认'
+      : !user
+        ? '该员工未设置钉钉 userId，无法推送钉钉消息'
+        : noticesFailed
+          ? '通知状态读取失败'
+          : undefined
+    return !tip ? (
       button
     ) : (
-      <Tooltip title="该员工未设置钉钉 userId，无法推送钉钉消息">
+      <Tooltip title={tip}>
         <span tabIndex={0}>{button}</span>
       </Tooltip>
     )
@@ -201,6 +192,9 @@ export function SlipTable({
         size={page === 'home' ? 'small' : 'middle'}
         showTotal={showTotal}
         headers={[
+          ...(selection
+            ? [{ title: selection.header, align: 'center' as const }]
+            : []),
           '员工',
           '工号',
           '部门',
@@ -217,22 +211,17 @@ export function SlipTable({
           const { version: ownVersion, revisionNumber } = version!.entries.get(
             row.id,
           )!
+          const notice = noticeFor(month, ownVersion.number, row.id)
+          const canWithdraw =
+            row.status === 'sent' &&
+            noticesReady &&
+            notice?.receiptUrl &&
+            notice.status !== 'confirmed'
           return [
+            ...(selection ? [selection.cell(row)] : []),
             row.name,
             row.id,
-            delivery ? (
-              row.dept
-            ) : (
-              <Department
-                {...row}
-                onSave={async (dept) => {
-                  if (!(await save(revise(state, month, row.id, { dept }))))
-                    return false
-                  notify('本月工资条部门已更新。')
-                  return true
-                }}
-              />
-            ),
+            row.dept,
             money(row.gross),
             money(row.withheld),
             money(row.net),
@@ -247,29 +236,13 @@ export function SlipTable({
                   })
                 }
               >
-                {page === 'home' ? '查看工资明细' : '工资明细'}
+                {page === 'home' ? '查看工资明细' : '详情'}
               </Link>
-              {page === 'ledger' && (
-                <>
-                  <Divider orientation="vertical" />
-                  <Link
-                    onClick={() =>
-                      show({
-                        kind: 'ledgerForm',
-                        month,
-                        entry: { row, version: ownVersion.number },
-                      })
-                    }
-                  >
-                    编辑
-                  </Link>
-                </>
-              )}
-              {page === 'delivery' && delivery && (
+              {page === 'delivery' && (
                 <>
                   <Divider orientation="vertical" />
                   {sendButton(row, ownVersion, revisionNumber)}
-                  {row.status !== 'signed' && version && (
+                  {canWithdraw && (
                     <>
                       <Divider orientation="vertical" />
                       <LobeButton
@@ -288,6 +261,18 @@ export function SlipTable({
                       </LobeButton>
                     </>
                   )}
+                  {revisionNumber > 1 && (
+                    <>
+                      <Divider orientation="vertical" />
+                      <Link
+                        onClick={() =>
+                          show({ kind: 'slipHistory', id: row.id })
+                        }
+                      >
+                        历史版本
+                      </Link>
+                    </>
+                  )}
                 </>
               )}
             </div>,
@@ -297,6 +282,82 @@ export function SlipTable({
     </>
   )
 }
+function LedgerTable({
+  rows,
+  version,
+  empty,
+  showTotal,
+}: {
+  rows: Slip[]
+  version: ReturnType<typeof latest>
+  empty: string
+  showTotal: (total: number) => string
+}) {
+  const { month, show } = useWorkspace()
+  return (
+    <Table
+      fillHeight
+      headers={[
+        '员工',
+        '工号',
+        '部门',
+        '应发',
+        '应发后扣款',
+        '实发',
+        { title: '操作', fixed: 'right', align: 'center' },
+      ]}
+      empty={empty}
+      showTotal={showTotal}
+      rows={rows.map((row) => {
+        const { version: ownVersion, revisionNumber } = version!.entries.get(
+          row.id,
+        )!
+        return [
+          row.name,
+          row.id,
+          row.dept,
+          money(row.gross),
+          money(row.withheld),
+          money(row.net),
+          <div key="actions" className="table-row-actions">
+            <Link
+              onClick={() =>
+                show({
+                  kind: 'slip',
+                  version: ownVersion,
+                  index: ownVersion.slips.indexOf(row),
+                })
+              }
+            >
+              详情
+            </Link>
+            <Divider orientation="vertical" />
+            <Link
+              onClick={() =>
+                show({
+                  kind: 'ledgerForm',
+                  month,
+                  entry: { row, version: ownVersion.number },
+                })
+              }
+            >
+              编辑
+            </Link>
+            {revisionNumber > 1 && (
+              <>
+                <Divider orientation="vertical" />
+                <Link onClick={() => show({ kind: 'slipHistory', id: row.id })}>
+                  历史版本
+                </Link>
+              </>
+            )}
+          </div>,
+        ]
+      })}
+    />
+  )
+}
+
 export function Ledger({
   delivery,
   search,
@@ -308,12 +369,14 @@ export function Ledger({
   filter: string
   setFilter: (s: string) => void
 }) {
-  const { state, month, show } = useWorkspace(),
-    version = latest(state, month),
-    all = version?.slips || []
+  const { state, month, show } = useWorkspace()
+  const version = latest(state, month)
+  const all = version?.slips ?? []
+  const List = delivery ? SlipTable : LedgerTable
   const rows =
       delivery && filter ? all.filter((r) => r.status === filter) : all,
     found = matching(rows, search)
+  const selection = usePushSelection(delivery ? found : [], version)
   const counts = { draft: 0, sent: 0, signed: 0 }
   for (const row of all) counts[row.status]++
   const stats = delivery
@@ -328,19 +391,20 @@ export function Ledger({
   const terms = Object.values(search).some((s) => s.trim())
   const count = (total: number) =>
     terms
-      ? `找到 ${total} 条工资条，共 ${rows.length} 条`
-      : `共 ${total} 条工资条`
-  const history = version && version.number > 1 && (
-    <Button onClick={() => show({ kind: 'versions' })}>查看历史版本</Button>
-  )
+      ? `找到 ${total} 条${delivery ? '工资条' : '薪资记录'}，共 ${rows.length} 条`
+      : `共 ${total} 条${delivery ? '工资条' : '薪资记录'}`
   return (
     <>
-      <Heading title={delivery ? '工资条' : '月度薪资台账'}>
+      <Heading title={delivery ? '工资条' : '薪资台账'}>
         <Month />
         {(delivery || version) && <span className={c('muted')}>{stats}</span>}
       </Heading>
       <SearchPanel
-        {...{ search, setSearch }}
+        search={search}
+        setSearch={(next) => {
+          selection.clear()
+          setSearch(next)
+        }}
         scope={delivery ? 'payslip' : 'ledger'}
         extraFilter={
           delivery && (
@@ -352,9 +416,10 @@ export function Ledger({
                 allowClear
                 placeholder="请选择状态"
                 value={filter || null}
-                onChange={(value) =>
+                onChange={(value) => {
+                  selection.clear()
                   setFilter(typeof value === 'string' ? value : '')
-                }
+                }}
                 options={Object.entries(statuses).map(([value, label]) => ({
                   value,
                   label,
@@ -365,31 +430,32 @@ export function Ledger({
         }
         clearExtraFilter={delivery && filter ? () => setFilter('') : undefined}
         action={
-          <div className={c('actions')}>
-            {history}
-            {!delivery && (
-              <>
-                <Button onClick={() => show({ kind: 'ledgerForm', month })}>
-                  新增工资条
-                </Button>
-                <Button primary onClick={() => show({ kind: 'import' })}>
-                  导入工资表
-                </Button>
-              </>
-            )}
-          </div>
+          delivery ? (
+            <BatchPush key={month} selection={selection} />
+          ) : (
+            <div className={c('actions')}>
+              <Button onClick={() => show({ kind: 'ledgerForm', month })}>
+                新增薪资记录
+              </Button>
+              <Button primary onClick={() => show({ kind: 'import' })}>
+                导入工资表
+              </Button>
+            </div>
+          )
         }
       >
-        <SlipTable
+        <List
+          selection={delivery ? selection : undefined}
           key={JSON.stringify([month, search, filter])}
           rows={found}
           version={version}
-          delivery={delivery}
           showTotal={count}
           empty={
             terms || (delivery && filter)
               ? '没有符合条件的工资条'
-              : '当前月份暂无记录'
+              : delivery
+                ? '本月暂无工资条'
+                : '当前月份暂无记录'
           }
         />
       </SearchPanel>

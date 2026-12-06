@@ -48,7 +48,6 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     assert.equal(body.userid_list, 'test-user')
     assert.equal(body.to_all_user, false)
     assert.equal(body.msg.msgtype, 'action_card')
-    assert.equal(body.msg.action_card.single_title, '查看并确认')
     messages.push(body.msg.action_card)
     deliveries++
     if (mode === 'withdraw-during-send') withdrawSlip({ ...input, version: 3 })
@@ -90,7 +89,7 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     new URL(messages[1].single_url).origin,
     'https://payroll.example.com',
   )
-  const id = messages[1].single_url.split('/').pop()
+  const id = new URL(messages[1].single_url).pathname.split('/').pop()
   const signature = [
     [
       [0, 10],
@@ -189,6 +188,11 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
   assert.equal(currentSlip().status, 'sent')
   const first = await (await open('test-user', 'confirm')).json()
   assert.ok(first.confirmedAt)
+  assert.deepEqual(first.confirmation, {
+    confirmedAt: first.confirmedAt,
+    verified: true,
+    signature,
+  })
   assert.equal(currentSlip().status, 'signed')
   const confirmedRev = readState().rev
   await assert.rejects(remind(), /无法再次提醒/)
@@ -219,7 +223,7 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     new URL(messages[4].single_url).origin,
     'http://192.168.3.86:8766',
   )
-  assert.equal((await open('test-user', 'confirm')).status, 409)
+  assert.equal((await open('test-user', 'confirm')).status, 410)
   assert.equal(readState().state.batches[0].versions[1].slips[0].status, 'sent')
   const uncertain = messages[4].single_url
   const confirmation = await receipt(
@@ -241,12 +245,12 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     'signed',
   )
   assert.equal(readState().rev, signedRev)
-  for (const [index, message] of messages.entries()) {
-    if (index === 2 || index === 3) {
-      assert.equal(message.title, '2026年10月工资条签收提醒')
-      assert.match(message.markdown, /尚未确认/)
-      continue
-    }
+  for (const message of messages) {
+    assert.deepEqual(
+      new URL(message.single_url).searchParams.getAll('showmenu'),
+      ['false'],
+    )
+    assert.equal(message.single_title, '查看并确认')
     assert.equal(message.title, '2026年10月工资条')
     assert.equal(
       message.markdown,
@@ -261,6 +265,10 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     slips: [{ ...currentSlip(), status: 'draft' }],
   })
   saveState(latest.rev, latest.state)
+  assert.throws(
+    () => withdrawSlip({ ...input, version: 3 }),
+    /没有可撤回的发放链接/,
+  )
   mode = 'withdraw-during-send'
   await pushNotice({ ...input, version: 3 })
   const withdrawnId = new URL(messages.at(-1).single_url).pathname
@@ -274,11 +282,25 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     readState().state.batches[0].versions.at(-1).slips[0].status,
     'draft',
   )
+  database()
+    .prepare(
+      "UPDATE notice_template SET title=?,body=?,button=? WHERE kind='send'",
+    )
+    .run('工资条 {年}/{月}', '工资正文 {月}', '查看工资条')
   mode = 'accepted'
   assert.equal((await pushNotice({ ...input, version: 3 })).status, 'accepted')
   const reissuedId = new URL(messages.at(-1).single_url).pathname
     .split('/')
     .pop()
+  for (const kind of ['send', 'reminder']) {
+    if (kind === 'reminder')
+      await pushNotice({ ...input, version: 3, reminder: true })
+    const card = messages.at(-1)
+    assert.equal(card.title, '工资条 2026/10')
+    assert.equal(card.markdown, '工资正文 10')
+    assert.equal(card.single_title, '查看工资条')
+    assert.equal(new URL(card.single_url).pathname, '/receipt/' + reissuedId)
+  }
   assert.notEqual(reissuedId, withdrawnId)
   assert.equal(receiptConfig(reissuedId).corpId, 'dingtest')
   assert.equal(receiptConfig(withdrawnId).status, 410)

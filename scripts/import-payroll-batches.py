@@ -36,7 +36,6 @@ def sync(batches):
                     employees[row["id"]] = employee
                 elif employee["name"] != row["name"]:
                     raise ValueError(month + " 存在同一工号对应不同姓名，需要先核对。")
-                employee["dept"] = row["dept"]
             new = {"month": month, "versions": [{
                 "number": 1, "sourceType": "historical", "source": batch["source"], "checksum": batch["checksum"],
                 "createdAt": datetime.now(timezone.utc).isoformat(), "slips": batch["slips"]

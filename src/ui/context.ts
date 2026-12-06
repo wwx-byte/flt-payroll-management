@@ -2,21 +2,21 @@ import { createContext, useContext } from 'react'
 import type { PayrollState, Version } from '../api/contract'
 import type { Page } from './model'
 export type DialogView =
-  | { kind: 'import' | 'importUserIds' | 'addEmployee' | 'versions' }
-  | { kind: 'history' | 'range' | 'addHistory' | 'dingUser'; id: string }
+  | { kind: 'import' | 'importUserIds' | 'addEmployee' }
+  | { kind: 'history' | 'range' | 'addHistory' | 'editEmployee'; id: string }
   | {
       kind: 'ledgerForm'
       month: string
       entry?: { row: Version['slips'][number]; version: number }
     }
-  | { kind: 'version'; version: Version }
+  | { kind: 'slipHistory'; id: string }
   | { kind: 'slip'; version: Version; index: number }
 export interface Workspace {
-  noticeStatus: (
+  noticeFor: (
     month: string,
     version: number,
     id: string,
-  ) => string | undefined
+  ) => { status: string; confirmedAt?: string; receiptUrl?: string } | undefined
   noticesReady: boolean
   noticesFailed: boolean
   refreshNotices: () => Promise<unknown>

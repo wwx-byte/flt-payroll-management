@@ -9,37 +9,29 @@ export function SlipDetails({
   version,
   current,
   row,
-  showMonth = true,
+  employeeView = false,
   confirmed = false,
-}: SlipDetailsData & { showMonth?: boolean; confirmed?: boolean }) {
+  confirmation,
+}: SlipDetailsData & { employeeView?: boolean; confirmed?: boolean }) {
   const groups = PayrollImport.groupDetails(row.details)
   const correction = row.correction
   return (
     <>
       <p className={c('muted')}>
-        {showMonth && `${period(month)} · `}
-        {version > 1 && `第 ${version} 版 · `}
-        {!current && '历史版本 · '}
+        {!employeeView && `${period(month)} · `}
+        {!employeeView && version > 1 && `第 ${version} 版 · `}
+        {!employeeView && !current && '历史版本 · '}
         {row.name} / {row.id} · {row.dept}
       </p>
       {row.sourceEmployeeId && (
         <p className={c('muted')}>原表工号 {row.sourceEmployeeId}</p>
-      )}
-      {confirmed && (
-        <Alert
-          role="status"
-          type="success"
-          variant="soft"
-          showIcon
-          title="已核实并确认"
-        />
       )}
       <Totals row={row} />
       {correction?.reason && (
         <div className={c('statusline')}>
           <strong>金额更正</strong>
           <br />
-          {correction.previousVersion > 1
+          {!employeeView && correction.previousVersion > 1
             ? `原为第 ${correction.previousVersion} 版`
             : '更正前'}
           ：应发 {money(correction.gross)} · 应发后扣款{' '}
@@ -83,6 +75,58 @@ export function SlipDetails({
       )}
       {typeof row.sentAt === 'string' && (
         <p className={c('muted')}>模拟发放时间 {dateTime(row.sentAt)}</p>
+      )}
+      {confirmed && (
+        <Alert
+          role="status"
+          type="success"
+          variant="soft"
+          showIcon
+          title="已核实并确认"
+        />
+      )}
+      {confirmed && confirmation && (
+        <section aria-label="签收记录">
+          {confirmation.confirmedAt && (
+            <p>确认时间：{dateTime(confirmation.confirmedAt)}</p>
+          )}
+          {confirmation.signatureImage && (
+            <figure>
+              <figcaption>手写签名</figcaption>
+              <img
+                alt="手写签名"
+                src={confirmation.signatureImage}
+                style={{ width: '100%', maxWidth: 320 }}
+              />
+            </figure>
+          )}
+          {!confirmation.signature && !confirmation.signatureImage && (
+            <p>此签收记录未保存可显示的签名。</p>
+          )}
+          {confirmation.signature && (
+            <figure>
+              <figcaption>手写签名</figcaption>
+              <svg
+                role="img"
+                aria-label="手写签名"
+                viewBox="0 0 1000 400"
+                style={{ width: '100%', maxWidth: 320 }}
+              >
+                {confirmation.signature.map((stroke, i) => (
+                  <polyline
+                    key={i}
+                    points={stroke.map((p) => p.join(',')).join(' ')}
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth="5"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                  />
+                ))}
+              </svg>
+            </figure>
+          )}
+        </section>
       )}
     </>
   )

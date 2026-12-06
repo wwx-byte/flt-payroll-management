@@ -42,6 +42,7 @@ export function ImportDialog() {
             raw: true,
             defval: null,
           }),
+          { departmentOptional: true },
         ),
       }))
       const candidates = sheets.filter(
@@ -74,11 +75,20 @@ export function ImportDialog() {
     }
   }
   const existing = currentSlips(state.batches.find((b) => b.month === chosen))
+  const departments = new Map(state.employees.map((e) => [e.id, e.dept]))
   const changed =
-    preview?.rows.filter((row) => {
-      const previous = existing.get(row.id)
-      return !previous || !samePay(previous.row, row)
-    }) ?? []
+    preview?.rows
+      .map((row) => ({
+        ...row,
+        dept:
+          existing.get(row.id)?.row.dept ??
+          departments.get(row.id) ??
+          (row.dept || '待补充'),
+      }))
+      .filter((row) => {
+        const previous = existing.get(row.id)
+        return !previous || !samePay(previous.row, row)
+      }) ?? []
   async function accept() {
     if (!preview || !changed.length) return
     const next = structuredClone(state)
@@ -101,7 +111,7 @@ export function ImportDialog() {
       setMonth(chosen)
       go('ledger')
       show(null)
-      notify('已保存 ' + changed.length + ' 条工资条。')
+      notify('已保存 ' + changed.length + ' 条薪资记录。')
     }
   }
   return (
@@ -149,8 +159,7 @@ export function ImportDialog() {
             {existing.size > 0 && (
               <p className={c('statusline warn')}>
                 新增或变更 {changed.length} 人，明细相同{' '}
-                {preview.rows.length - changed.length}{' '}
-                人。仅新增或变更的工资条进入待发放。
+                {preview.rows.length - changed.length} 人。
               </p>
             )}
             <Table

@@ -1,3 +1,4 @@
+import { signatureSchema } from './signature.ts'
 import { oc } from '@orpc/contract'
 import { z } from 'zod'
 
@@ -107,7 +108,45 @@ const operation = oc.errors({
   UNAUTHORIZED: { status: 401 },
   SERVICE_UNAVAILABLE: { status: 503 },
 })
+const noticeTemplate = z.object({
+  title: z.string().trim().min(1).max(100),
+  body: z.string().trim().min(1).max(2000),
+  button: z.string().trim().min(1).max(30),
+})
+export type NoticeTemplate = z.infer<typeof noticeTemplate>
+const settings = z.strictObject({ verifyReceiptUser: z.boolean() })
+const confirmationSchema = z.object({
+  confirmedAt: z.string().nullable(),
+  verified: z.boolean(),
+  signature: signatureSchema.nullable(),
+  signatureImage: z.string().optional(),
+})
+export type Confirmation = z.infer<typeof confirmationSchema>
 export const contract = {
+  noticeTemplate: operation
+    .route({ method: 'GET', path: '/settings/notice-template' })
+    .output(noticeTemplate),
+  saveNoticeTemplate: operation
+    .route({ method: 'POST', path: '/settings/notice-template' })
+    .input(noticeTemplate)
+    .output(noticeTemplate),
+  confirmation: operation
+    .route({ method: 'GET', path: '/slips/confirmation' })
+    .input(
+      z.object({
+        month,
+        version: z.coerce.number().int().positive(),
+        employeeId: text,
+      }),
+    )
+    .output(confirmationSchema.nullable()),
+  settings: operation
+    .route({ method: 'GET', path: '/settings' })
+    .output(settings),
+  saveSettings: operation
+    .route({ method: 'POST', path: '/settings' })
+    .input(settings)
+    .output(settings),
   notices: operation
     .route({ method: 'GET', path: '/notices' })
     .input(
@@ -126,6 +165,8 @@ export const contract = {
           version: z.int().positive(),
           employeeId: text,
           status: z.string(),
+          confirmedAt: z.string().optional(),
+          receiptUrl: z.string().optional(),
         }),
       ),
     ),

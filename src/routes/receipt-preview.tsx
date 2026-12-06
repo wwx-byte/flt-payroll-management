@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { Modal } from '@lobehub/ui/es/Modal/index'
 import { Button } from '@lobehub/ui/es/Button/index'
 import { createFileRoute, notFound, redirect } from '@tanstack/react-router'
@@ -7,7 +7,7 @@ import { getRequest } from '@tanstack/react-start/server'
 import { z } from 'zod'
 import { authenticated } from '../server/auth'
 import { previewReceipt } from '../server/receipt'
-import { slipTitle } from '../ui/model'
+import { slipTitle } from '../api/receipt-message'
 import { ReceiptContent } from '../ui/receipt'
 import { loadPayrollParser } from '../ui/excel'
 
@@ -22,19 +22,14 @@ const preview = createServerFn({ method: 'GET' })
     if (!authenticated(getRequest())) throw redirect({ to: '/login' })
     const slip = previewReceipt(data.month, data.version, data.employee)
     if (!slip) throw notFound()
-    return slip
+    return { ...slip, title: slipTitle(slip.month) }
   })
 export const Route = createFileRoute('/receipt-preview')({
-  ssr: false,
   validateSearch: params,
   loaderDeps: ({ search }) => search,
-  loader: async ({ deps }) => {
-    const slip = await preview({ data: deps })
-    await loadPayrollParser()
-    return slip
-  },
+  loader: ({ deps }) => preview({ data: deps }),
   head: ({ loaderData }) => ({
-    meta: [{ title: loaderData ? slipTitle(loaderData.month) : '工资条' }],
+    meta: [{ title: loaderData?.title ?? '工资条' }],
   }),
   component: ReceiptPreview,
 })
@@ -42,10 +37,20 @@ export const Route = createFileRoute('/receipt-preview')({
 function ReceiptPreview() {
   const slip = Route.useLoaderData()
   const [complete, setComplete] = useState(false)
+  const [ready, setReady] = useState(false)
+  const [failed, setFailed] = useState(false)
+  useEffect(() => {
+    void loadPayrollParser().then(
+      () => setReady(true),
+      () => setFailed(true),
+    )
+  }, [])
   return (
     <>
       <ReceiptContent
-        slip={slip}
+        title={slip.title}
+        slip={ready ? slip : undefined}
+        status={failed ? '工资明细组件加载失败，请刷新重试。' : undefined}
         signed={slip.signed}
         onSubmit={() => setComplete(true)}
       />

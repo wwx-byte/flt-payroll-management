@@ -150,7 +150,7 @@ export function Dashboard() {
         sub={period(month)}
         actions={<Button onClick={() => go('delivery')}>管理发放</Button>}
       >
-        <SlipTable rows={rows.slice(0, 6)} version={version} delivery />
+        <SlipTable rows={rows.slice(0, 6)} version={version} />
       </Panel>
     </>
   )
@@ -275,7 +275,7 @@ export function Analysis({
         {period(first)}
         {first !== last && ' 至 ' + period(last)} · 有记录{' '}
         {months.filter((m) => m.version).length} / {months.length}{' '}
-        个月。按每月最新版工资条汇总，含待发放记录。
+        个月。按每月最新版薪资台账汇总。
       </p>
       <div className={c('cards')}>
         <Card

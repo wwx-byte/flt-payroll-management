@@ -1,4 +1,3 @@
-import { Form, useForm } from '@lobehub/ui/form'
 import {
   DatePicker,
   datePickerLocaleZhCN,
@@ -6,8 +5,7 @@ import {
 import Tag from '@lobehub/ui/es/Tag/index'
 import LobeTable, { type TableSize } from '@lobehub/ui/es/Table/index'
 import { Button as LobeButton } from '@lobehub/ui/es/Button/index'
-import { Input } from '@lobehub/ui/es/Input/index'
-import { useState, useRef, useEffect, type ReactNode } from 'react'
+import type { ReactNode } from 'react'
 import { classes as c } from './styles'
 import { money, statuses, type Amounts } from './model'
 import { useWorkspace } from './context'
@@ -112,7 +110,7 @@ export function Table({
   scrollable = true,
   size = 'small',
 }: {
-  headers: (string | { title: string; fixed?: 'right'; align: 'center' })[]
+  headers: (string | { title: ReactNode; fixed?: 'right'; align: 'center' })[]
   rows: ReactNode[][]
   empty?: string
   region?: string
@@ -219,81 +217,5 @@ export function Totals({ row }: { row?: Amounts }) {
         </div>
       ))}
     </dl>
-  )
-}
-export function Department({
-  dept,
-  name,
-  onSave,
-}: {
-  dept: string
-  name: string
-  onSave: (value: string) => Promise<boolean>
-}) {
-  const [editing, edit] = useState(false),
-    [busy, setBusy] = useState(false)
-  const button = useRef<HTMLButtonElement>(null),
-    input = useRef<HTMLInputElement>(null)
-  useEffect(() => {
-    if (editing) {
-      input.current?.focus()
-      input.current?.select()
-    }
-  }, [editing])
-  function close() {
-    edit(false)
-    requestAnimationFrame(() => button.current?.focus())
-  }
-  const form = useForm({
-    initialValues: { dept },
-    async onSubmit(values) {
-      if (busy) return
-      const value = values.dept.trim()
-      setBusy(true)
-      if (value === dept || (await onSave(value))) close()
-      setBusy(false)
-    },
-  })
-  return editing ? (
-    <Form form={form} className={c('inline-dept-form')}>
-      <Form.Field
-        name="dept"
-        validate={(value) => (value.trim() ? undefined : '请输入部门。')}
-      >
-        <Input
-          ref={input}
-          name="dept"
-          placeholder="输入部门"
-          aria-label="部门"
-          aria-required
-          maxLength={60}
-          disabled={busy}
-        />
-      </Form.Field>
-      <LobeButton htmlType="submit" type="link" disabled={busy}>
-        保存
-      </LobeButton>
-      <LobeButton htmlType="button" type="link" disabled={busy} onClick={close}>
-        取消
-      </LobeButton>
-    </Form>
-  ) : (
-    <LobeButton
-      ref={button}
-      type="link"
-      aria-label={name + '的部门：' + dept + '，点击编辑'}
-      onClick={(e) => {
-        const active = e.currentTarget
-          .closest('[role=dialog],.tablebox')
-          ?.querySelector<HTMLInputElement>('.inline-dept-form input')
-        if (active) active.focus()
-        else {
-          form.reset({ dept })
-          edit(true)
-        }
-      }}
-    >
-      {dept}
-    </LobeButton>
   )
 }

@@ -36,9 +36,7 @@ export function SearchPanel({
   return (
     <>
       <div
-        className={c(
-          action ? 'employee-search employee-toolbar' : 'employee-search',
-        )}
+        className={c('employee-search employee-toolbar')}
         role="search"
         aria-label="员工搜索"
       >

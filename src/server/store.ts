@@ -14,7 +14,7 @@ import { resolve, join } from 'node:path'
 import { randomBytes, scryptSync } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { ORPCError } from '@orpc/server'
-import type { PayrollState } from '../api/contract'
+import type { PayrollState, NoticeTemplate } from '../api/contract'
 
 export function passwordHash(password: string, salt: Uint8Array) {
   return scryptSync(password, salt, 64, { N: 16384, r: 8, p: 1 })
@@ -39,6 +39,11 @@ export function database() {
   try {
     db.exec('PRAGMA foreign_keys=ON')
     db.exec('BEGIN IMMEDIATE')
+    db.exec(`CREATE TABLE IF NOT EXISTS system_settings (id INTEGER PRIMARY KEY CHECK(id=1), verify_receipt_user INTEGER NOT NULL CHECK(verify_receipt_user IN (0,1)));
+      INSERT OR IGNORE INTO system_settings VALUES(1,1);
+      CREATE TABLE IF NOT EXISTS notice_template (kind TEXT PRIMARY KEY,title TEXT NOT NULL,body TEXT NOT NULL,button TEXT NOT NULL);
+      INSERT OR IGNORE INTO notice_template VALUES
+      ('send','{年}年{月}月工资条','您 {年} 年 {月} 月的工资条已发放，请核对并确认。','查看并确认')`)
     if (
       db
         .prepare(
@@ -222,6 +227,14 @@ export function readState(): { rev: number; state: PayrollState } {
     .get()!
   return { rev: Number(row.rev), state: JSON.parse(String(row.value)) }
 }
+export function currentPayrollRevision(month: string, employeeId: string) {
+  return database()
+    .prepare(
+      'SELECT batch_number AS version,status FROM current_payroll_revision WHERE month=? AND employee_number=?',
+    )
+    .get(month, employeeId)
+}
+
 export function withdrawSlip({
   month,
   version,
@@ -234,21 +247,34 @@ export function withdrawSlip({
   const db = database()
   db.exec('BEGIN IMMEDIATE')
   try {
-    const { state } = readState()
-    const entry = currentSlips(
-      state.batches.find((b) => b.month === month),
-    ).get(employeeId)
-    const slip = entry?.row
-    if (entry?.version.number !== version || !slip)
+    const slip = currentPayrollRevision(month, employeeId)
+    if (!slip || slip.version !== version)
       throw new ORPCError('CONFLICT', {
         message: '工资条版本已变化，请刷新后重试。',
       })
     if (slip.status === 'signed')
       throw new ORPCError('CONFLICT', { message: '已确认的工资条无法撤回。' })
-    db.prepare(
-      "UPDATE payslip SET status='withdrawn',withdrawn_at=CURRENT_TIMESTAMP,sendingUntil=0 WHERE month=? AND version=? AND employeeId=? AND active=1 AND status!='withdrawn'",
-    ).run(month, version, employeeId)
-    if (slip.status !== 'draft') {
+    const publication = db
+      .prepare(
+        'SELECT payslip_id,status,receiptId,published_at FROM payslip WHERE month=? AND version=? AND employeeId=? AND active=1',
+      )
+      .get(month, version, employeeId)
+    if (publication?.status !== 'withdrawn') {
+      if (
+        slip.status !== 'sent' ||
+        !publication?.receiptId ||
+        !(
+          publication.published_at ||
+          publication.status === 'unknown' ||
+          publication.status === 'accepted'
+        )
+      )
+        throw new ORPCError('CONFLICT', {
+          message: '当前版本没有可撤回的发放链接。',
+        })
+      db.prepare(
+        "UPDATE payslip SET status='withdrawn',withdrawn_at=CURRENT_TIMESTAMP,sendingUntil=0 WHERE payslip_id=?",
+      ).run(publication.payslip_id)
       db.prepare(
         "UPDATE payroll_revision SET status='draft' WHERE month=? AND batch_number=? AND employee_number=?",
       ).run(month, version, employeeId)
@@ -286,6 +312,7 @@ export function saveState(rev: number, state: PayrollState) {
     const previousLengths = new Map(
       old.state.batches.map((b) => [b.month, b.versions.length]),
     )
+    const departments = new Map(state.employees.map((e) => [e.id, e.dept]))
     let skipped = false
     state = {
       ...state,
@@ -300,10 +327,15 @@ export function saveState(rev: number, state: PayrollState) {
             message: '新版工资条不能继承推送或签收状态。',
           })
         const entries = currentSlips(batch)
-        const slips = v.slips.filter((row) => {
-          const existing = entries.get(row.id)
-          return !existing || !samePay(existing.row, row)
-        })
+        const slips = v.slips
+          .map((row) => ({
+            ...row,
+            dept: entries.get(row.id)?.row.dept ?? departments.get(row.id)!,
+          }))
+          .filter((row) => {
+            const existing = entries.get(row.id)
+            return !existing || !samePay(existing.row, row)
+          })
         if (!slips.length) {
           skipped = true
           continue
@@ -328,5 +360,25 @@ export function saveState(rev: number, state: PayrollState) {
   } catch (error) {
     db.exec('ROLLBACK')
     throw error
+  }
+}
+
+export function systemSettings() {
+  return {
+    verifyReceiptUser:
+      database()
+        .prepare('SELECT verify_receipt_user FROM system_settings WHERE id=1')
+        .get()?.verify_receipt_user !== 0,
+  }
+}
+
+export function readNoticeTemplate(): NoticeTemplate {
+  const row = database()
+    .prepare("SELECT title,body,button FROM notice_template WHERE kind='send'")
+    .get()!
+  return {
+    title: String(row.title),
+    body: String(row.body),
+    button: String(row.button),
   }
 }

@@ -21,7 +21,10 @@ declare global {
     writeFile(book: Workbook, name: string): void
   }
   const PayrollImport: {
-    parse(rows: unknown[][]): { rows: ParsedSlip[]; errors: string[] }
+    parse(
+      rows: unknown[][],
+      options?: { departmentOptional?: boolean },
+    ): { rows: ParsedSlip[]; errors: string[] }
     detailLabels: string[]
     groupDetails(details: Slip['details']): {
       title: string

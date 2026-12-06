@@ -10,7 +10,6 @@ import { Form, useForm } from '@lobehub/ui/form'
 import { dingUserId, type Employee, type Standard } from '../api/contract'
 import { useWorkspace } from './context'
 import { Link, Table } from './components'
-import { EmployeeDept } from './employees'
 import { money, standardAmount } from './model'
 import { classes as c } from './styles'
 
@@ -31,9 +30,7 @@ export function History({ employee }: { employee: Employee }) {
     <div className={c('standard-history')}>
       <div className={c('muted employee-profile-fields')}>
         <span>工号 {employee.id}</span>
-        <div>
-          部门 <EmployeeDept employee={employee} />
-        </div>
+        <span>部门 {employee.dept}</span>
       </div>
       <Table
         region={details.length ? '薪资记录与分项' : undefined}
@@ -228,35 +225,62 @@ export function EmployeeForm({ employee }: { employee?: Employee }) {
   )
 }
 
-export function DingUserForm({ employee }: { employee: Employee }) {
+export function EditEmployeeForm({ employee }: { employee: Employee }) {
   const { state, save, show, notify } = useWorkspace()
   const [busy, setBusy] = useState(false)
   const form = useForm({
-    initialValues: { dingUserId: employee.dingUserId || '' },
+    initialValues: {
+      name: employee.name,
+      dept: employee.dept,
+      dingUserId: employee.dingUserId || '',
+    },
     async onSubmit(values) {
       if (busy) return
       const value = values.dingUserId.trim()
-      if (value === (employee.dingUserId || '')) {
+      const name = values.name.trim()
+      const dept = values.dept.trim()
+      if (
+        name === employee.name &&
+        dept === employee.dept &&
+        value === (employee.dingUserId || '')
+      ) {
         show(null)
         return
       }
       const next = structuredClone(state)
       const target = next.employees.find((other) => other.id === employee.id)!
+      target.name = name
+      target.dept = dept
       if (value) target.dingUserId = value
       else delete target.dingUserId
       setBusy(true)
       if (await save(next)) {
         show(null)
-        notify('钉钉绑定已更新。')
+        notify('员工信息已更新。')
       }
       setBusy(false)
     },
   })
   return (
     <Form layout="vertical" form={form}>
-      <p>
-        {employee.name} · {employee.id}
-      </p>
+      <label>
+        工号
+        <Input value={employee.id} readOnly />
+      </label>
+      <Form.Field
+        name="name"
+        label="姓名"
+        validate={(value) => (value.trim() ? undefined : '请输入姓名。')}
+      >
+        <Input maxLength={60} disabled={busy} autoFocus />
+      </Form.Field>
+      <Form.Field
+        name="dept"
+        label="部门"
+        validate={(value) => (value.trim() ? undefined : '请输入部门。')}
+      >
+        <Input maxLength={60} disabled={busy} />
+      </Form.Field>
       <Form.Field
         name="dingUserId"
         label="钉钉 userId"
@@ -274,7 +298,7 @@ export function DingUserForm({ employee }: { employee: Employee }) {
             return 'userId 格式无效或已绑定其他员工。'
         }}
       >
-        <Input placeholder="输入钉钉 userId" disabled={busy} autoFocus />
+        <Input placeholder="输入钉钉 userId" disabled={busy} />
       </Form.Field>
       <LobeButton htmlType="submit" type="primary" loading={busy}>
         保存
