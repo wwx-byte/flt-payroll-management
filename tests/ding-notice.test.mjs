@@ -31,6 +31,14 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     if (String(url).includes('/oauth2/'))
       return Response.json({ accessToken: 'token', expireIn: 7200 })
     const body = JSON.parse(options.body)
+    if (String(url).includes('getsendresult'))
+      return Response.json({
+        errcode: 0,
+        send_result:
+          mode === 'blocked'
+            ? { forbidden_list: [{ userid: 'test-user', code: '143106' }] }
+            : { unread_user_id_list: ['test-user'] },
+      })
     if (String(url).includes('getuserinfo')) {
       if (body.code === 'rejected-code')
         return Response.json({ errcode: 40029 })
@@ -57,10 +65,10 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
   }
   await assert.rejects(pushNotice({ ...input, expectedUserId: 'another' }))
   assert.equal(deliveries, 0)
+  const beforePush = readState()
   assert.equal((await pushNotice(input)).status, 'failed')
   const currentSlip = () => readState().state.batches[0].versions[0].slips[0]
-  assert.equal(currentSlip().status, 'draft')
-  const beforePush = readState()
+  assert.equal(currentSlip().status, 'sent')
   mode = 'accepted'
   const attempts = await Promise.allSettled([
     pushNotice(input),
@@ -126,12 +134,34 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
   assert.equal((await open('test-user', 'confirm')).status, 403)
   saveState(readState().rev, sentState)
   const remind = () => pushNotice({ ...input, reminder: true })
-  mode = 'failed'
-  assert.equal((await remind()).status, 'failed')
+  mode = 'blocked'
+  const blocked = await remind()
+  assert.equal(blocked.status, 'failed')
+  assert.match(blocked.message, /相同内容.*143106/)
+  await assert.rejects(remind(), /今天已提交过签收提醒/)
+  assert.equal(deliveries, 3)
+  database()
+    .prepare('UPDATE ding_notice SET reminderDay=? WHERE receiptId=?')
+    .run('2020-01-01', id)
   mode = 'accepted'
   const reminders = await Promise.allSettled([remind(), remind()])
   assert.equal(reminders.filter((r) => r.status === 'fulfilled').length, 1)
   assert.equal(messages[3].single_url, messages[1].single_url)
+  assert.equal(messages[0].single_url, messages[1].single_url)
+  assert.deepEqual(
+    database()
+      .prepare(
+        'SELECT kind,status,error_code FROM delivery_attempt ORDER BY attempt_id',
+      )
+      .all()
+      .map((a) => [a.kind, a.status, a.error_code]),
+    [
+      ['send', 'failed', '60011'],
+      ['send', 'accepted', null],
+      ['reminder', 'failed', '143106'],
+      ['reminder', 'accepted', null],
+    ],
+  )
   for (const invalid of [
     null,
     [],
@@ -190,10 +220,7 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     'http://192.168.3.86:8766',
   )
   assert.equal((await open('test-user', 'confirm')).status, 409)
-  assert.equal(
-    readState().state.batches[0].versions[1].slips[0].status,
-    'draft',
-  )
+  assert.equal(readState().state.batches[0].versions[1].slips[0].status, 'sent')
   const uncertain = messages[4].single_url
   const confirmation = await receipt(
     new Request(uncertain, {
@@ -214,7 +241,12 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     'signed',
   )
   assert.equal(readState().rev, signedRev)
-  for (const message of messages) {
+  for (const [index, message] of messages.entries()) {
+    if (index === 2 || index === 3) {
+      assert.equal(message.title, '2026年10月工资条签收提醒')
+      assert.match(message.markdown, /尚未确认/)
+      continue
+    }
     assert.equal(message.title, '2026年10月工资条')
     assert.equal(
       message.markdown,

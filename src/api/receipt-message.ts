@@ -1,3 +1,5 @@
+export const dingTalkSdkUrl =
+  'https://g.alicdn.com/dingding/dingtalk-jsapi/3.2.9/dingtalk.open.js'
 export const unavailableMessage = '当前工资条暂不可查看，请联系管理员。'
 
 export const clientReceiptErrors = {

@@ -1,3 +1,4 @@
+import { dingTalkSdkUrl } from './api/receipt-message'
 import { randomBytes } from 'node:crypto'
 import {
   createStartHandler,
@@ -96,7 +97,7 @@ export default {
       const { pathname } = new URL(request.url)
       headers.set(
         'Content-Security-Policy',
-        `default-src 'self'; script-src 'self' 'nonce-${nonce}'${pathname.startsWith('/receipt/') ? ' https://g.alicdn.com/dingding/dingtalk-jsapi/2.10.3/dingtalk.open.js' : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${pathname === '/receipt-preview' ? "'self'" : "'none'"}; base-uri 'none'; form-action 'self'`,
+        `default-src 'self'; script-src 'self' 'nonce-${nonce}'${pathname.startsWith('/receipt/') ? ' ' + dingTalkSdkUrl : ''}; style-src 'self' 'unsafe-inline'; img-src 'self' data:; frame-ancestors ${pathname === '/receipt-preview' ? "'self'" : "'none'"}; base-uri 'none'; form-action 'self'`,
       )
     }
     return new Response(response.body, { status: response.status, headers })

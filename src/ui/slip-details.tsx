@@ -50,7 +50,7 @@ export function SlipDetails({
           原因：{correction.reason}
         </div>
       )}
-      {correction && <h3>原工资表分项</h3>}
+      {correction && <h3>工资条分项</h3>}
       {groups.length ? (
         <div className={c('slip-groups')}>
           {groups.map((g) => (

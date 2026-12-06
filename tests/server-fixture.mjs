@@ -25,8 +25,10 @@ export async function fixture(t) {
   const root = await mkdtemp(join(tmpdir(), 'flt-payroll-test-'))
   t.after(() => rm(root, { recursive: true, force: true }))
   await mkdir(join(root, 'scripts'))
+  await mkdir(join(root, 'src/server'), { recursive: true })
   for (const name of [
     'storage.py',
+    'src/server/payroll-schema.sql',
     'server.py',
     'scripts/import-payroll-batches.py',
   ])

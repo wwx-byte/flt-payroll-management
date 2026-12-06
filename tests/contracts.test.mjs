@@ -110,6 +110,23 @@ test('旧库通知回填到对应版本，重启和 Python 导入保留签收状
     return { state: JSON.parse(value), rev }
   }
   const old = snapshot()
+  // Recreate a pre-migration ledger, as a Python-created fixture now uses relational tables.
+  db.exec('PRAGMA foreign_keys=OFF; DROP VIEW state')
+  for (const { name } of db
+    .prepare("SELECT name FROM sqlite_schema WHERE type='view'")
+    .all())
+    db.exec('DROP VIEW ' + name)
+  for (const { name } of db
+    .prepare(
+      "SELECT name FROM sqlite_schema WHERE type='table' AND name!='account'",
+    )
+    .all())
+    db.exec('DROP TABLE ' + name)
+  db.exec('CREATE TABLE state(id INTEGER PRIMARY KEY,rev INTEGER,value TEXT)')
+  db.prepare('INSERT INTO state VALUES(1,?,?)').run(
+    old.rev,
+    JSON.stringify(old.state),
+  )
   const batch = old.state.batches[0]
   const version = batch.versions[0]
   batch.versions.push({ ...version, number: 2 }, { ...version, number: 3 })
@@ -132,9 +149,40 @@ test('旧库通知回填到对应版本，重启和 Python 导入保留签收状
     'unknown',
     '2026-11-29T00:00:00Z',
   )
+  const receiptId = '44444444-4444-4444-8444-444444444444'
+  const receiptUrl = 'https://example.test/receipt/' + receiptId
+  const signature = JSON.stringify([
+    [
+      [0, 0],
+      [20, 30],
+    ],
+  ])
+  db.exec('ALTER TABLE ding_notice ADD COLUMN signature TEXT')
+  db.prepare(
+    'UPDATE ding_notice SET receiptId=?,receiptUrl=?,signature=?,task=? WHERE version=2',
+  ).run(receiptId, receiptUrl, signature, 'test-task')
   const states = () =>
     snapshot().state.batches[0].versions.map((v) => v.slips[0].status)
   await launch()
+  assert.equal(
+    db.prepare("SELECT type FROM sqlite_schema WHERE name='state'").get().type,
+    'view',
+  )
+  const published = db
+    .prepare(`SELECT p.receiptUrl,c.confirmedAt,c.signature,a.task,r.revision_number
+    FROM payslip p JOIN payroll_revision r USING(revision_id) JOIN payslip_receipt c USING(payslip_id)
+    JOIN delivery_attempt a USING(payslip_id) WHERE p.receiptId=?`)
+    .get(receiptId)
+  assert.deepEqual(
+    { ...published },
+    {
+      receiptUrl,
+      confirmedAt: '2026-11-29T00:00:00Z',
+      signature,
+      task: 'test-task',
+      revision_number: 2,
+    },
+  )
   assert.deepEqual(states(), ['sent', 'signed', 'signed'])
   assert.equal(snapshot().state.batches[0].versions[2].sourceType, 'historical')
   assert.equal(snapshot().rev, old.rev + 2)

@@ -1,5 +1,6 @@
 import {
   clientReceiptErrors,
+  dingTalkSdkUrl,
   type ClientReceiptError,
   unavailableMessage,
 } from '../api/receipt-message'
@@ -16,15 +17,24 @@ import { classes as c } from './styles'
 type DingTalk = {
   env: { platform: string }
   ready: (callback: () => void) => void
-  runtime: {
-    permission: {
-      requestAuthCode: (options: {
+  checkJsApi?: (options: {
+    jsApiList: string[]
+  }) => Promise<Record<string, boolean>>
+  runtime?: {
+    permission?: {
+      requestAuthCode?: (options: {
         corpId: string
         onSuccess: (result: { code: string }) => void
         onFail: (error: unknown) => void
       }) => void
     }
   }
+  requestAuthCode?: (options: {
+    corpId: string
+    clientId: string
+    success: (result: { code: string }) => void
+    fail: (error: unknown) => void
+  }) => void
 }
 declare global {
   interface Window {
@@ -60,7 +70,13 @@ function clientFailure(stage: ClientReceiptError, error?: unknown) {
   )
 }
 
-export function Receipt({ corpId }: { corpId: string }) {
+export function Receipt({
+  corpId,
+  clientId,
+}: {
+  corpId: string
+  clientId: string
+}) {
   const [unavailable, setUnavailable] = useState(false)
   const [status, setStatus] = useState('正在验证钉钉身份…')
   const [slip, setSlip] = useState<ReceiptData>()
@@ -68,15 +84,28 @@ export function Receipt({ corpId }: { corpId: string }) {
   const load = useCallback(
     async (action: 'view' | 'confirm', signature?: Signature) => {
       setBusy(true)
-      let stage: ClientReceiptError = 'AUTH_CODE'
+      let stage: ClientReceiptError = 'SDK_UNAVAILABLE'
       try {
-        const code = await new Promise<string>((resolve, reject) =>
-          window.dd!.runtime.permission.requestAuthCode({
-            corpId,
-            onSuccess: (result) => resolve(result?.code),
-            onFail: reject,
-          }),
+        const dd = window.dd!
+        const modern = dd.requestAuthCode
+        const legacy = dd.runtime?.permission?.requestAuthCode
+        // The SDK can expose a method even when the native client is too old.
+        const capabilities = await dd.checkJsApi?.({
+          jsApiList: ['requestAuthCode', 'runtime.permission.requestAuthCode'],
+        })
+        const useModern = modern && capabilities?.requestAuthCode !== false
+        if (
+          !useModern &&
+          (!legacy ||
+            capabilities?.['runtime.permission.requestAuthCode'] === false)
         )
+          throw Error()
+        stage = 'AUTH_CODE'
+        const code = await new Promise<string>((resolve, reject) => {
+          const success = (result: { code: string }) => resolve(result?.code)
+          if (useModern) modern({ corpId, clientId, success, fail: reject })
+          else legacy!({ corpId, onSuccess: success, onFail: reject })
+        })
         if (!code) throw Error()
         stage = 'RECEIPT_NETWORK'
         const response = await fetch(location.pathname, {
@@ -119,7 +148,7 @@ export function Receipt({ corpId }: { corpId: string }) {
         setBusy(false)
       }
     },
-    [corpId],
+    [corpId, clientId],
   )
   useEffect(() => {
     function fail(stage: ClientReceiptError) {
@@ -130,15 +159,10 @@ export function Receipt({ corpId }: { corpId: string }) {
       const dd = window.dd
       if (dd?.env?.platform === 'notInDingTalk') return fail('OUTSIDE_DINGTALK')
       if (!dd?.ready) return fail('SDK_UNAVAILABLE')
-      dd.ready(() => {
-        if (!dd.runtime?.permission?.requestAuthCode)
-          return fail('SDK_UNAVAILABLE')
-        void load('view')
-      })
+      dd.ready(() => void load('view'))
     }
     const script = document.createElement('script')
-    script.src =
-      'https://g.alicdn.com/dingding/dingtalk-jsapi/2.10.3/dingtalk.open.js'
+    script.src = dingTalkSdkUrl
     script.onload = start
     script.onerror = () => fail('SDK_LOAD')
     document.head.append(script)

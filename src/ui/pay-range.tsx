@@ -34,6 +34,7 @@ export function PayRange({ employee }: { employee: Employee }) {
     const rows = periods(state, first, last).map((p) => ({
       month: p.month,
       version: p.version?.entries.get(employee.id)?.version,
+      revisionNumber: p.version?.entries.get(employee.id)?.revisionNumber,
       slip: p.version?.entries.get(employee.id)?.row,
     }))
     const saved = rows.flatMap((r) => (r.slip ? [r.slip] : []))
@@ -94,7 +95,7 @@ export function PayRange({ employee }: { employee: Employee }) {
           r.month,
           ...amounts(r.slip),
           r.slip ? statuses[r.slip.status] : '无记录',
-          r.slip ? r.version!.number : null,
+          r.slip ? r.revisionNumber! : null,
         ]),
       ],
     )
@@ -206,7 +207,7 @@ export function PayRange({ employee }: { employee: Employee }) {
                 '实发',
                 { title: '工资条', align: 'center' },
               ]}
-              rows={rows.map(({ month: m, slip, version }) => {
+              rows={rows.map(({ month: m, slip, version, revisionNumber }) => {
                 const editing = edit?.month === m
                 return [
                   <>
@@ -333,9 +334,9 @@ export function PayRange({ employee }: { employee: Employee }) {
                   slip ? (
                     <>
                       <Badge status={slip.status} />{' '}
-                      {version && version.number > 1 && (
+                      {revisionNumber && revisionNumber > 1 && (
                         <span className={c('muted')}>
-                          第 {version.number} 版
+                          第 {revisionNumber} 版
                         </span>
                       )}
                     </>

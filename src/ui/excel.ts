@@ -22,6 +22,7 @@ declare global {
   }
   const PayrollImport: {
     parse(rows: unknown[][]): { rows: ParsedSlip[]; errors: string[] }
+    detailLabels: string[]
     groupDetails(details: Slip['details']): {
       title: string
       items: {

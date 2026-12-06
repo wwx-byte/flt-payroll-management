@@ -92,7 +92,9 @@ export function revise(
   state: PayrollState,
   month: string,
   id: string,
-  change: { dept: string } | Amounts,
+  change: ({ dept: string } | (Amounts & { dept?: string })) & {
+    details?: Slip['details']
+  },
 ) {
   const next = structuredClone(state)
   let batch = next.batches.find((b) => b.month === month)
@@ -119,7 +121,7 @@ export function revise(
   if (previous && 'gross' in change)
     slip.correction = {
       at: now,
-      previousVersion: previous.version.number,
+      previousVersion: previous.revisionNumber,
       gross: slip.gross,
       withheld: slip.withheld,
       net: slip.net,
@@ -134,9 +136,11 @@ export function revise(
     source:
       (!previous
         ? '补录工资金额'
-        : 'dept' in change
-          ? '修改工资条部门'
-          : '修改工资金额') +
+        : change.details
+          ? '修改工资条明细'
+          : 'gross' in change
+            ? '修改工资金额'
+            : '修改工资条部门') +
       ' · ' +
       id,
     createdAt: now,

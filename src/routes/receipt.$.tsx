@@ -16,6 +16,7 @@ export const Route = createFileRoute('/receipt/$')({
 
 function ReceiptPage() {
   const config = Route.useLoaderData()
-  if (config.corpId !== undefined) return <Receipt corpId={config.corpId} />
+  if (config.corpId !== undefined)
+    return <Receipt corpId={config.corpId} clientId={config.clientId} />
   return <ReceiptError message={config.error} />
 }

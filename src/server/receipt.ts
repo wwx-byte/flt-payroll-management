@@ -1,12 +1,11 @@
 import { ORPCError } from '@orpc/server'
-import { currentSlips } from '../api/slip-versions.ts'
 import {
   clientReceiptErrors,
   unavailableMessage,
 } from '../api/receipt-message.ts'
 import type { Slip } from '../api/contract.ts'
 import { appToken } from './ding-notice.ts'
-import { database, readState } from './store.ts'
+import { database } from './store.ts'
 import { signatureSchema } from '../api/signature.ts'
 import { limitedBody } from './body.ts'
 
@@ -65,15 +64,18 @@ export function previewReceipt(
   version: number,
   employee: string,
 ) {
-  const batch = readState().state.batches.find((b) => b.month === month)
-  const slip = batch?.versions
-    .find((v) => v.number === version)
-    ?.slips.find((s) => s.id === employee)
-  if (!slip) return null
+  const row = database()
+    .prepare(`SELECT d.doc,r.revision_number,
+    EXISTS(SELECT 1 FROM current_payroll_revision c WHERE c.revision_id=r.revision_id) AS current
+    FROM payroll_revision r JOIN revision_document d USING(revision_id)
+    WHERE r.month=? AND r.batch_number=? AND r.employee_number=?`)
+    .get(month, version, employee)
+  if (!row) return null
+  const slip: Slip = JSON.parse(String(row.doc))
   return {
     month,
-    version,
-    current: currentSlips(batch).get(employee)?.version.number === version,
+    version: Number(row.revision_number),
+    current: !!row.current,
     row: employeeSlip(slip),
     signed: slip.status === 'signed',
   }
@@ -83,8 +85,10 @@ function isWithdrawn(id: string, notice?: { status?: unknown }) {
   return notice
     ? notice.status === 'withdrawn'
     : !!database()
-        .prepare('SELECT 1 FROM withdrawn_receipt WHERE receiptId=?')
-        .get(id)
+        .prepare(
+          'SELECT 1 FROM withdrawn_receipt WHERE receiptId=? UNION ALL SELECT 1 FROM payslip WHERE receiptId=? AND active=0',
+        )
+        .get(id, id)
 }
 function authFailure(
   stage: string,
@@ -103,7 +107,7 @@ function authFailure(
 export async function receipt(request: Request, id: string) {
   const db = database()
   const find = db.prepare(
-    "SELECT * FROM ding_notice WHERE receiptId=? AND status IN ('unknown','accepted','withdrawn')",
+    "SELECT payslip_id,revision_id,month,version,employeeId,recipient,status,confirmedAt FROM ding_notice WHERE receiptId=? AND (status IN ('unknown','accepted','withdrawn') OR published_at IS NOT NULL)",
   )
   const notice = find.get(id)
   if (isWithdrawn(id, notice))
@@ -232,33 +236,34 @@ export async function receipt(request: Request, id: string) {
       return new Response(unavailableMessage, { status: 410 })
     if (!row || user !== row.recipient)
       return authFailure('RECIPIENT_MISMATCH', '仅收件人本人可查看。', 403)
-    const { state } = readState()
-    if (
-      state.employees.find((e) => e.id === row.employeeId)?.dingUserId !== user
-    )
+    const binding = db
+      .prepare(`SELECT e.ding_user_id FROM payroll_revision r JOIN payroll_entry p USING(entry_id)
+      JOIN employee e USING(employee_key) WHERE r.revision_id=?`)
+      .get(row.revision_id)
+    if (binding?.ding_user_id !== user)
       return authFailure('BINDING_CHANGED', '员工绑定已变更。', 403)
-    const batch = state.batches.find((b) => b.month === row.month)
-    const slip = batch?.versions
-      .find((v) => v.number === row.version)
-      ?.slips.find((s) => s.id === row.employeeId)
+    const slip = previewReceipt(
+      String(row.month),
+      Number(row.version),
+      String(row.employeeId),
+    )
     if (!slip) return new Response('工资条不存在。', { status: 404 })
-    const current =
-      currentSlips(batch).get(slip.id)?.version.number === row.version
+    const current = slip.current
     if (action === 'confirm' && !current)
       return new Response('此版本已更新，请从最新通知确认。', { status: 409 })
     let confirmedAt = row.confirmedAt
-    if (action === 'confirm' && !confirmedAt && slip.status !== 'signed') {
+    if (action === 'confirm' && !confirmedAt && !slip.signed) {
       confirmedAt = new Date().toISOString()
       db.prepare(
-        'UPDATE ding_notice SET confirmedAt=?, signature=? WHERE receiptId=? AND confirmedAt IS NULL',
-      ).run(confirmedAt, JSON.stringify(signature!.data), id)
+        'INSERT INTO payslip_receipt(confirmedAt,signature,payslip_id,recipient) VALUES(?,?,?,?)',
+      ).run(confirmedAt, JSON.stringify(signature!.data), row.payslip_id, user)
     }
     return Response.json({
       month: row.month,
-      version: row.version,
-      row: employeeSlip(slip),
+      version: slip.version,
+      row: slip.row,
       current,
-      signed: slip.status === 'signed' || !!confirmedAt,
+      signed: slip.signed || !!confirmedAt,
       confirmedAt,
     })
   }
@@ -272,7 +277,7 @@ export function receiptConfig(id: string) {
     }
   const notice = database()
     .prepare(
-      "SELECT status FROM ding_notice WHERE receiptId=? AND status IN ('unknown','accepted','withdrawn')",
+      "SELECT status FROM ding_notice WHERE receiptId=? AND (status IN ('unknown','accepted','withdrawn') OR published_at IS NOT NULL)",
     )
     .get(id)
   if (isWithdrawn(id, notice)) return { error: unavailableMessage, status: 410 }
@@ -285,5 +290,11 @@ export function receiptConfig(id: string) {
     }
   if (!/^[a-zA-Z0-9_-]+$/.test(corpId))
     return { error: '企业身份配置有误，请联系管理员。', status: 503 }
-  return { corpId }
+  const clientId = process.env.DINGTALK_APP_KEY?.trim()
+  if (!clientId)
+    return {
+      error: '当前缺少 DINGTALK_APP_KEY 配置，请联系管理员。',
+      status: 503,
+    }
+  return { corpId, clientId }
 }

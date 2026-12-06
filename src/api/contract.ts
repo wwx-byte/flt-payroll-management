@@ -91,7 +91,7 @@ export const payrollState = z
           (v, i) =>
             v.number === i + 1 &&
             new Set(v.slips.map((row) => row.id)).size === v.slips.length &&
-            v.slips.every((row) => names.get(row.id) === row.name),
+            v.slips.every((row) => names.has(row.id)),
         ),
       )
     )
@@ -146,7 +146,7 @@ export const contract = {
         reminder: z.boolean().optional(),
       }),
     )
-    .output(z.object({ status: z.string() })),
+    .output(z.object({ status: z.string(), message: text })),
   revision: operation
     .route({ method: 'GET', path: '/state/revision' })
     .output(revision),

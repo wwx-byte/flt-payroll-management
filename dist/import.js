@@ -77,6 +77,7 @@ const PayrollImport = (() => {
     if (!out.length && !errors.length) errors.push("工资表没有员工明细。");
     return {rows:out,errors};
   }
-  return {parse,cents,groupDetails};
+  const detailLabels = detailGroups.flatMap(group => group.fields.concat(group.subtotal || [])).concat("备注");
+  return {parse,cents,groupDetails,detailLabels};
 })();
 if (typeof module !== "undefined") module.exports = PayrollImport;

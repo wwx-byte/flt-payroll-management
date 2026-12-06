@@ -15,7 +15,9 @@ MONTH = re.compile(r"20\d{2}-(?:0[1-9]|1[0-2])")
 
 
 def db():
-    return sqlite3.connect(DATA / "payroll.sqlite3", timeout=10, isolation_level=None)
+    con = sqlite3.connect(DATA / "payroll.sqlite3", timeout=10, isolation_level=None)
+    con.execute("PRAGMA foreign_keys=ON")
+    return con
 
 
 def pack(value):
@@ -37,7 +39,9 @@ def initialize():
     with closing(db()) as con:
         con.execute("CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1), rev INTEGER NOT NULL, value TEXT NOT NULL)")
         con.execute("CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK(id=1), salt BLOB NOT NULL, digest BLOB NOT NULL)")
-        con.execute("INSERT OR IGNORE INTO state VALUES (1, 0, ?)", (pack({"employees": [], "batches": []}),))
+        relational = con.execute("SELECT 1 FROM sqlite_master WHERE name='payroll_meta'").fetchone()
+        if not relational:
+            con.execute("INSERT OR IGNORE INTO state VALUES (1, 0, ?)", (pack({"employees": [], "batches": []}),))
         if not con.execute("SELECT id FROM account").fetchone():
             passfile = DATA / "initial-login.txt"
             if passfile.exists():
@@ -67,6 +71,17 @@ def initialize():
                         changed = True
         if changed:
             store(con, rev, state)
+        if not relational and not con.execute("SELECT 1 FROM sqlite_master WHERE name='ding_notice'").fetchone():
+            sql = (ROOT / "src/server/payroll-schema.sql").read_text()
+            statement = ""
+            for line in sql.splitlines(True):
+                statement += line
+                if sqlite3.complete_statement(statement):
+                    con.execute(statement)
+                    statement = ""
+            if read_state(con)[1] != state:
+                raise ValueError("台账迁移核对失败。")
+            con.execute("DROP TABLE migration_state")
         con.commit()
 
 
@@ -113,7 +128,7 @@ def validate_state(state):
             if version["number"] != number or not version["slips"] or version.get("partial", True) is not True:
                 raise ValueError("工资条版本无效。")
             for slip in unique_items(version["slips"], "id").values():
-                if slip["id"] not in employees or slip["name"] != employees[slip["id"]]["name"]:
+                if slip["id"] not in employees:
                     raise ValueError("工资条工号与员工档案不一致。")
                 values = [slip[key] for key in ("gross", "withheld", "net")]
                 if any(type(value) is not int or abs(value) > 2**53-1 for value in values) or abs(values[0]-values[1]-values[2]) > 1:

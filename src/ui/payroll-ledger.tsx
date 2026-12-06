@@ -51,6 +51,7 @@ export function SlipTable({
     user: string
     version: number
     reminder: boolean
+    revisionNumber: number
   } | null>(null)
   const [withdrawTarget, setWithdrawTarget] = useState<{
     employeeId: string
@@ -65,7 +66,7 @@ export function SlipTable({
       employeeId: string
     }) => payrollClient(location.origin).withdraw(input),
     onSuccess: () => notify('工资条已撤回。'),
-    onError: (error) => notify(error.message),
+    onError: (error) => notify(error.message, 'error'),
     onSettled: () => refreshNotices().then(() => {}),
   })
   const push = useMutation({
@@ -76,18 +77,19 @@ export function SlipTable({
       reminder: boolean
       expectedUserId: string
     }) => payrollClient(location.origin).push(input),
-    onSuccess: ({ status }) =>
+    onSuccess: ({ status, message }) =>
       notify(
+        message,
         status === 'accepted'
-          ? '钉钉已受理工作通知。'
+          ? 'success'
           : status === 'failed'
-            ? '钉钉拒绝了请求，请核对配置和收件人后重试。'
-            : '发送结果待核实，请先核对员工是否收到。',
+            ? 'error'
+            : 'warning',
       ),
-    onError: (error) => notify(error.message),
+    onError: (error) => notify(error.message, 'error'),
     onSettled: () => refreshNotices().then(() => {}),
   })
-  function sendButton(row: Slip, version: Version) {
+  function sendButton(row: Slip, version: Version, revisionNumber: number) {
     const user = state.employees.find((e) => e.id === row.id)?.dingUserId
     const status = version && noticeStatus(month, version.number, row.id)
     const reminder = status === 'accepted' || status === 'unknown'
@@ -100,7 +102,13 @@ export function SlipTable({
         disabled={blocked}
         onClick={() => {
           if (user && version)
-            setRecipient({ row, user, reminder, version: version.number })
+            setRecipient({
+              row,
+              user,
+              reminder,
+              revisionNumber,
+              version: version.number,
+            })
         }}
       >
         {confirmed
@@ -154,7 +162,8 @@ export function SlipTable({
           <p>
             {recipient.row.name}（{recipient.row.id}，钉钉 {recipient.user}） ·{' '}
             {month}
-            {recipient.version > 1 && ` 第 ${recipient.version} 版`}
+            {recipient.revisionNumber > 1 &&
+              ` 第 ${recipient.revisionNumber} 版`}
           </p>
         )}
         {recipient?.reminder && <p>发送结果待核实时，请先核对员工是否收到。</p>}
@@ -205,7 +214,9 @@ export function SlipTable({
         ]}
         empty={empty}
         rows={rows.map((row) => {
-          const ownVersion = version!.entries.get(row.id)!.version
+          const { version: ownVersion, revisionNumber } = version!.entries.get(
+            row.id,
+          )!
           return [
             row.name,
             row.id,
@@ -238,10 +249,26 @@ export function SlipTable({
               >
                 {page === 'home' ? '查看工资明细' : '工资明细'}
               </Link>
+              {page === 'ledger' && (
+                <>
+                  <Divider orientation="vertical" />
+                  <Link
+                    onClick={() =>
+                      show({
+                        kind: 'ledgerForm',
+                        month,
+                        entry: { row, version: ownVersion.number },
+                      })
+                    }
+                  >
+                    编辑
+                  </Link>
+                </>
+              )}
               {page === 'delivery' && delivery && (
                 <>
                   <Divider orientation="vertical" />
-                  {sendButton(row, ownVersion)}
+                  {sendButton(row, ownVersion, revisionNumber)}
                   {row.status !== 'signed' && version && (
                     <>
                       <Divider orientation="vertical" />
@@ -341,9 +368,14 @@ export function Ledger({
           <div className={c('actions')}>
             {history}
             {!delivery && (
-              <Button primary onClick={() => show({ kind: 'import' })}>
-                导入工资表
-              </Button>
+              <>
+                <Button onClick={() => show({ kind: 'ledgerForm', month })}>
+                  新增工资条
+                </Button>
+                <Button primary onClick={() => show({ kind: 'import' })}>
+                  导入工资表
+                </Button>
+              </>
             )}
           </div>
         }

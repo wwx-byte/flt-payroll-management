@@ -1,3 +1,4 @@
+import { currentSlips } from '../api/slip-versions'
 import { FormError } from './form-error'
 import { useRouter } from '@tanstack/react-router'
 import { Drawer, DrawerTitle } from '@lobehub/ui/es/Drawer/index'
@@ -10,6 +11,7 @@ import { Badge, Link, Table } from './components'
 import { DingUserForm, EmployeeForm, History } from './employee-dialogs'
 import { EmployeeUserIds } from './employee-user-ids'
 import { ImportDialog } from './import-dialog'
+import { LedgerForm } from './ledger-form'
 import { PayRange } from './pay-range'
 import { classes as c } from './styles'
 import { dateTime, latest, money } from './model'
@@ -26,6 +28,10 @@ export function Dialogs({ view, error }: { view: DialogView; error: string }) {
   let footer: ReactNode = null
   let title: string, content: ReactNode
   switch (view.kind) {
+    case 'ledgerForm':
+      title = (view.entry ? '编辑' : '新增') + '工资条 · ' + view.month
+      content = <LedgerForm month={view.month} entry={view.entry} />
+      break
     case 'import':
       title = '导入工资表'
       content = <ImportDialog />
@@ -135,7 +141,12 @@ export function Dialogs({ view, error }: { view: DialogView; error: string }) {
           )}
           <SlipDetails
             month={month}
-            version={version}
+            version={
+              currentSlips(
+                state.batches.find((b) => b.month === month),
+                version,
+              ).get(row.id)!.revisionNumber
+            }
             row={row}
             current={current}
           />
@@ -180,11 +191,13 @@ export function Dialogs({ view, error }: { view: DialogView; error: string }) {
       {content}
     </div>
   )
-  if (view.kind === 'range')
+  if (view.kind === 'range' || view.kind === 'ledgerForm')
     return (
       <Drawer
         open
         title={title}
+        placement="right"
+        maskClosable={view.kind !== 'ledgerForm'}
         width="min(760px, 100vw)"
         onClose={() => show(null)}
       >

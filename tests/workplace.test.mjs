@@ -243,18 +243,42 @@ test(
     const { DatabaseSync } = await import('node:sqlite')
     const db = new DatabaseSync(join(root, 'data', 'payroll.sqlite3'))
     t.after(() => db.close())
+    let blockedPush = true
     await page.route('**/api/notices', async (route) => {
       if (route.request().method() !== 'POST') return route.continue()
+      if (blockedPush) {
+        blockedPush = false
+        return route.fulfill({
+          json: {
+            status: 'failed',
+            message:
+              '今天已向该员工发送过相同内容，请查看原工作通知。（143106）',
+          },
+        })
+      }
       db.prepare(
         "INSERT INTO ding_notice(month,version,employeeId,recipient,status) VALUES('2026-10',1,'TEST-001','000123456789012345678','accepted')",
       ).run()
-      await route.fulfill({ json: { status: 'accepted' } })
+      await route.fulfill({
+        json: { status: 'accepted', message: '工作通知已送达。' },
+      })
     })
     await page.getByRole('button', { name: '钉钉推送' }).click()
     await page
       .getByRole('dialog')
       .getByRole('button', { name: '确认推送' })
       .click()
+    await expect(
+      page.locator('.lobe-toast[data-position="top"][data-type="error"]'),
+    ).toContainText('143106')
+    await page.getByRole('button', { name: '钉钉推送' }).click()
+    await page
+      .getByRole('dialog', { name: '钉钉推送' })
+      .getByRole('button', { name: '确认推送' })
+      .click()
+    await expect(
+      page.getByText('工作通知已送达。', { exact: true }).first(),
+    ).toBeVisible()
     const slipRows = page.locator('#payslip-results')
     await expect(slipRows.getByText('待确认', { exact: true })).toBeVisible()
     await expect(page.locator('.page-head')).toContainText('待确认 1 人')
@@ -290,7 +314,7 @@ test(
     const nav = (title) =>
       page.getByRole('navigation').getByRole('link', { name: title }).click()
     const button = (name) => page.getByRole('button', { name, exact: true })
-    const dialog = page.getByRole('dialog')
+    const dialog = page.locator('[role=dialog]:not(.lobe-toast)')
     const close = () =>
       dialog.getByRole('button', { name: 'Close', exact: true }).click()
     await page.getByRole('combobox', { name: '分析周期' }).click()
@@ -411,6 +435,68 @@ test(
     await expect(dialog).toHaveAccessibleName('工资明细')
     await expect(dialog).toContainText('历史版本')
     await expect(dialog).toContainText('1,234.56')
+    await close()
+    await button('新增工资条').click()
+    await expect(dialog).toHaveAccessibleName('新增工资条 · 2026-10')
+    await page.keyboard.press('Escape')
+    await expect(dialog).toBeHidden()
+    await button('新增工资条').click()
+    await dialog.getByRole('combobox', { name: '员工' }).click()
+    await expect(page.getByRole('option', { name: /TEST-001/ })).toHaveCount(0)
+    const employeeSearch = page.getByPlaceholder('搜索姓名或工号')
+    await employeeSearch.fill('入职')
+    await expect(page.getByRole('option')).toHaveCount(1)
+    await expect(page.getByRole('option')).toContainText('0002')
+    await employeeSearch.fill('t2')
+    await expect(page.getByRole('option')).toHaveCount(1)
+    await expect(page.getByRole('option')).toContainText('新员工')
+    await employeeSearch.fill('0002')
+    await page.getByRole('option', { name: /新入职员工/ }).click()
+    await dialog.getByLabel('本月部门').fill('生产部')
+    await dialog.getByLabel('应发（元）').fill('2300.15')
+    await dialog.getByLabel('应发后扣款（元）').fill('200.10')
+    await dialog.getByRole('button', { name: '添加明细项' }).click()
+    await dialog.getByRole('combobox', { name: '项目名称' }).click()
+    await page.getByRole('textbox', { name: '搜索或选择项目' }).fill('基本')
+    await page.getByRole('option', { name: '基本工资', exact: true }).click()
+    await dialog.getByLabel('数值或说明').fill('2000.15')
+    await dialog.getByRole('button', { name: '添加明细项' }).click()
+    await dialog.getByRole('combobox', { name: '项目名称' }).last().click()
+    await page
+      .getByRole('textbox', { name: '搜索或选择项目' })
+      .fill('自定义项目')
+    await page.getByRole('option', { name: '自定义项目', exact: true }).click()
+    await dialog
+      .getByRole('textbox', { name: '自定义项目名称' })
+      .fill('补发说明')
+    await dialog.getByLabel('数值或说明').last().fill('当月补发')
+    await expect(dialog.locator('output')).toHaveText('¥2,100.05')
+    await button('保存').click()
+    const manualRow = page
+      .locator('#ledger-results')
+      .getByRole('row')
+      .filter({ hasText: '新入职员工' })
+    await expect(manualRow).toContainText('2,100.05')
+    await manualRow.getByRole('button', { name: '编辑', exact: true }).click()
+    await expect(dialog.getByLabel('项目名称').first()).toContainText(
+      '基本工资',
+    )
+    await expect(dialog.getByLabel('数值或说明').last()).toHaveValue('当月补发')
+    await dialog.getByRole('button', { name: '移除第2项明细' }).click()
+    await dialog.getByLabel('数值或说明').fill('2100')
+    await expect(dialog.getByLabel('本月部门')).toHaveValue('生产部')
+    await expect(dialog.getByLabel('应发（元）')).toHaveValue('2300.15')
+    await dialog.getByLabel('应发后扣款（元）').fill('100.001')
+    await button('保存').click()
+    await expect(dialog).toContainText('最多两位小数')
+    await dialog.getByLabel('应发后扣款（元）').fill('100')
+    await button('保存').click()
+    await expect(manualRow).toContainText('2,200.15')
+    await manualRow.getByRole('button', { name: '工资明细' }).click()
+    await expect(dialog.getByText('基本工资').locator('+ dd')).toHaveText(
+      '¥2,100.00',
+    )
+    await expect(dialog).not.toContainText('当月补发')
     await close()
     await button('导入工资表').click()
     await dialog.getByLabel('工资表文件').setInputFiles({
@@ -576,6 +662,12 @@ test(
   async (t) => {
     const { DatabaseSync } = await import('node:sqlite')
     const { launch, root } = await fixture(t)
+    const previousKey = process.env.DINGTALK_APP_KEY
+    process.env.DINGTALK_APP_KEY = 'test-client'
+    t.after(() => {
+      if (previousKey === undefined) delete process.env.DINGTALK_APP_KEY
+      else process.env.DINGTALK_APP_KEY = previousKey
+    })
     const previous = process.env.DINGTALK_CORP_ID
     process.env.DINGTALK_CORP_ID = 'dingtest'
     t.after(() => {
@@ -608,7 +700,7 @@ test(
     await page.route('https://g.alicdn.com/**', (route) =>
       route.fulfill({
         contentType: 'application/javascript',
-        body: "window.dd={env:{platform:'android'},ready:fn=>fn(),runtime:{permission:{requestAuthCode:opts=>opts.onSuccess({code:'test-user'})}}}",
+        body: "window.dd={env:{platform:'android'},ready:fn=>fn(),requestAuthCode:opts=>opts.clientId==='test-client' && opts.corpId==='dingtest' ? opts.success({code:'test-user'}) : opts.fail({})}",
       }),
     )
     let rejected = false
@@ -727,6 +819,19 @@ test(
       page.getByRole('button', { name: '确认', exact: true }),
     ).toBeHidden()
     assert.deepEqual(actions, ['view', 'confirm'])
+    await page.route('https://g.alicdn.com/**', (route) =>
+      route.fulfill({
+        contentType: 'application/javascript',
+        body: `window.dd = {
+        env: {platform:'android'}, ready: fn => fn(),
+        checkJsApi: async () => ({requestAuthCode:false, 'runtime.permission.requestAuthCode':true}),
+        requestAuthCode: () => { throw Error('unsupported') },
+        runtime: {permission: {requestAuthCode: opts => opts.corpId === 'dingtest' && opts.onSuccess({code:'test-user'})}}
+      }`,
+      }),
+    )
+    await page.reload()
+    await expect(page.getByText('¥1,000.00')).toBeVisible()
     rejected = true
     await page.reload()
     await expect(page.getByRole('status')).toHaveText('员工绑定已变更。')
@@ -735,7 +840,7 @@ test(
     await page.route('https://g.alicdn.com/**', (route) =>
       route.fulfill({
         contentType: 'application/javascript',
-        body: "window.dd={env:{platform:'android'},ready:fn=>fn(),runtime:{permission:{requestAuthCode:opts=>opts.onFail({errorCode:123, errorMessage:'private detail'})}}}",
+        body: "window.dd={env:{platform:'android'},ready:fn=>fn(),requestAuthCode:opts=>opts.fail({errorCode:123, errorMessage:'private detail'})}",
       }),
     )
     const diagnostic = page.waitForResponse(

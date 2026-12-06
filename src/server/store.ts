@@ -1,3 +1,4 @@
+import { migrateLedger, migrateNotices } from './relational.ts'
 import { currentSlips, samePay } from '../api/slip-versions.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -36,16 +37,33 @@ export function database() {
   closeSync(openSync(file, 'a', 0o600))
   const db = new DatabaseSync(file, { timeout: 10_000 })
   try {
+    db.exec('PRAGMA foreign_keys=ON')
     db.exec('BEGIN IMMEDIATE')
+    if (
+      db
+        .prepare(
+          "SELECT 1 FROM sqlite_schema WHERE name='payslip' AND type='table'",
+        )
+        .get()
+    ) {
+      db.exec('COMMIT')
+      connection = db
+      return db
+    }
+    const relational = !!db
+      .prepare("SELECT 1 FROM sqlite_schema WHERE name='payroll_meta'")
+      .get()
+
     db.exec(
       'CREATE TABLE IF NOT EXISTS state (id INTEGER PRIMARY KEY CHECK(id=1),rev INTEGER NOT NULL,value TEXT NOT NULL)',
     )
     db.exec(
       'CREATE TABLE IF NOT EXISTS account (id INTEGER PRIMARY KEY CHECK(id=1),salt BLOB NOT NULL,digest BLOB NOT NULL)',
     )
-    db.prepare('INSERT OR IGNORE INTO state VALUES(1,0,?)').run(
-      JSON.stringify({ employees: [], batches: [] }),
-    )
+    if (!relational)
+      db.prepare('INSERT OR IGNORE INTO state VALUES(1,0,?)').run(
+        JSON.stringify({ employees: [], batches: [] }),
+      )
     if (!db.prepare('SELECT id FROM account WHERE id=1').get()) {
       const login = join(directory, 'initial-login.txt')
       const password = existsSync(login)
@@ -94,6 +112,13 @@ export function database() {
     ) {
       db.exec('ALTER TABLE ding_notice ADD COLUMN signature TEXT')
     }
+    if (
+      !db
+        .prepare('PRAGMA table_info(ding_notice)')
+        .all()
+        .some((c) => c.name === 'reminderDay')
+    )
+      db.exec('ALTER TABLE ding_notice ADD COLUMN reminderDay TEXT')
     db.exec(`CREATE TABLE IF NOT EXISTS withdrawn_receipt (receiptId TEXT PRIMARY KEY);
       CREATE TRIGGER IF NOT EXISTS archive_withdrawn_receipt AFTER UPDATE OF receiptId ON ding_notice
       WHEN OLD.status='withdrawn' AND OLD.receiptId IS NOT NULL AND OLD.receiptId IS NOT NEW.receiptId
@@ -140,28 +165,6 @@ export function database() {
         )
         .get()
     ) {
-      db.exec(`CREATE VIEW payroll_slip_status AS
-        SELECT b.value ->> 'month' AS month, v.value ->> 'number' AS version,
-               s.value ->> 'id' AS employeeId, s.value ->> 'status' AS status,
-               '$.batches[' || b.key || '].versions[' || v.key || '].slips[' || s.key || '].status' AS path
-        FROM state, json_each(state.value, '$.batches') b,
-             json_each(b.value, '$.versions') v, json_each(v.value, '$.slips') s`)
-      // A receipt can arrive before the send result. Never downgrade a signed slip.
-      for (const [name, event] of [
-        ['notice_updates_slip', 'UPDATE OF status, confirmedAt'],
-        ['notice_inserts_slip', 'INSERT'],
-      ]) {
-        db.exec(`CREATE TRIGGER ${name} AFTER ${event} ON ding_notice
-          WHEN NEW.confirmedAt IS NOT NULL OR NEW.status='accepted'
-          BEGIN
-            UPDATE state SET rev=rev+1, value=json_set(value, slip.path,
-              CASE WHEN NEW.confirmedAt IS NOT NULL THEN 'signed' ELSE 'sent' END)
-            FROM payroll_slip_status AS slip
-            WHERE state.id=1 AND slip.month=NEW.month AND slip.version=NEW.version
-              AND slip.employeeId=NEW.employeeId AND slip.status!='signed'
-              AND (NEW.confirmedAt IS NOT NULL OR slip.status!='sent');
-          END`)
-      }
       // Backfill old notifications with one ledger write, even for large imports.
       const existing = db
         .prepare(
@@ -200,6 +203,11 @@ export function database() {
           )
       }
     }
+    db.exec(
+      'DROP TRIGGER IF EXISTS notice_updates_slip; DROP TRIGGER IF EXISTS notice_inserts_slip; DROP VIEW IF EXISTS payroll_slip_status',
+    )
+    if (!relational) migrateLedger(db)
+    migrateNotices(db)
     db.exec('COMMIT')
     connection = db
     return db
@@ -238,13 +246,13 @@ export function withdrawSlip({
     if (slip.status === 'signed')
       throw new ORPCError('CONFLICT', { message: '已确认的工资条无法撤回。' })
     db.prepare(
-      "UPDATE ding_notice SET status='withdrawn',sendingUntil=0 WHERE month=? AND version=? AND employeeId=? AND status!='withdrawn'",
+      "UPDATE payslip SET status='withdrawn',withdrawn_at=CURRENT_TIMESTAMP,sendingUntil=0 WHERE month=? AND version=? AND employeeId=? AND active=1 AND status!='withdrawn'",
     ).run(month, version, employeeId)
     if (slip.status !== 'draft') {
-      slip.status = 'draft'
-      db.prepare('UPDATE state SET rev=rev+1,value=? WHERE id=1').run(
-        JSON.stringify(state),
-      )
+      db.prepare(
+        "UPDATE payroll_revision SET status='draft' WHERE month=? AND batch_number=? AND employee_number=?",
+      ).run(month, version, employeeId)
+      db.exec('UPDATE payroll_meta SET rev=rev+1 WHERE id=1')
     }
     db.exec('COMMIT')
     return { status: 'draft' as const }

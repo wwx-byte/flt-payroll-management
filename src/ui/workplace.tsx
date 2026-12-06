@@ -1,3 +1,4 @@
+import { toast, ToastHost } from '@lobehub/ui/es/Toast/index'
 import { Modal } from '@lobehub/ui/es/Modal/index'
 import DropdownMenu from '@lobehub/ui/es/DropdownMenu/index'
 import { Wallet, LogOut, ChevronsUpDown, CircleUserRound } from 'lucide-react'
@@ -87,9 +88,7 @@ function PayrollWorkspace({ page }: { page: Page }) {
     end: '',
   })
   const [view, setView] = useState<DialogView | null>(null),
-    [message, setMessage] = useState(''),
     [error, setError] = useState('')
-  const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
   const month =
     selectedMonth ??
     state?.batches
@@ -125,11 +124,11 @@ function PayrollWorkspace({ page }: { page: Page }) {
     )
       location.reload()
   }, [snapshot.error])
-  useEffect(() => () => clearTimeout(timer.current), [])
-  function notify(s: string) {
-    setMessage(s)
-    clearTimeout(timer.current)
-    timer.current = setTimeout(() => setMessage(''), 4600)
+  function notify(
+    description: string,
+    type: 'info' | 'success' | 'warning' | 'error' = 'info',
+  ) {
+    toast({ description, type, placement: 'top' })
   }
   function go(p: Page) {
     void router.navigate({
@@ -175,7 +174,7 @@ function PayrollWorkspace({ page }: { page: Page }) {
               ? e.message
               : '无法保存，请检查本机服务后重试。'
       if (view) setError(text)
-      else notify(text)
+      else notify(text, 'error')
       return false
     } finally {
       saving.current = false
@@ -294,9 +293,7 @@ function PayrollWorkspace({ page }: { page: Page }) {
           {content}
         </div>
       </main>
-      <div id="notice" role="status" aria-live="polite">
-        {message}
-      </div>
+      <ToastHost position="top" />
     </>
   )
 }

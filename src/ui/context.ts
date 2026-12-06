@@ -4,6 +4,11 @@ import type { Page } from './model'
 export type DialogView =
   | { kind: 'import' | 'importUserIds' | 'addEmployee' | 'versions' }
   | { kind: 'history' | 'range' | 'addHistory' | 'dingUser'; id: string }
+  | {
+      kind: 'ledgerForm'
+      month: string
+      entry?: { row: Version['slips'][number]; version: number }
+    }
   | { kind: 'version'; version: Version }
   | { kind: 'slip'; version: Version; index: number }
 export interface Workspace {
@@ -21,7 +26,7 @@ export interface Workspace {
   page: Page
   go: (p: Page) => void
   show: (v: DialogView | null) => void
-  notify: (s: string) => void
+  notify: (s: string, type?: 'info' | 'success' | 'warning' | 'error') => void
   save: (s: PayrollState) => Promise<boolean>
 }
 export const WorkspaceContext = createContext<Workspace | null>(null)

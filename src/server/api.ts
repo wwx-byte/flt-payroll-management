@@ -20,7 +20,7 @@ const save = api.save.handler(({ input }) => {
 export const handler = new OpenAPIHandler({
   revision: api.revision.handler(() => ({
     rev: Number(
-      database().prepare('SELECT rev FROM state WHERE id=1').get()!.rev,
+      database().prepare('SELECT rev FROM payroll_meta WHERE id=1').get()!.rev,
     ),
   })),
   read,

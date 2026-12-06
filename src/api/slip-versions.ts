@@ -1,16 +1,22 @@
 import type { PayrollState, Slip, Version } from './contract'
 
 type Batch = PayrollState['batches'][number]
-export function currentSlips(batch?: Batch) {
-  const entries = new Map<string, { row: Slip; version: Version }>()
-  if (!batch) return entries
-  // Legacy versions are full snapshots; newer partial versions replace only listed employees.
-  const start = Math.max(
-    0,
-    batch.versions.findLastIndex((v) => !v.partial),
-  )
-  for (const version of batch.versions.slice(start))
-    for (const row of version.slips) entries.set(row.id, { row, version })
+export function currentSlips(batch?: Batch, throughVersion?: number) {
+  const entries = new Map<
+    string,
+    { row: Slip; version: Version; revisionNumber: number }
+  >()
+  const numbers = new Map<string, number>()
+  for (const version of batch?.versions ?? []) {
+    if (throughVersion !== undefined && version.number > throughVersion) break
+    // Full snapshots reset the roster, but retain each employee's revision sequence.
+    if (!version.partial) entries.clear()
+    for (const row of version.slips) {
+      const revisionNumber = (numbers.get(row.id) ?? 0) + 1
+      numbers.set(row.id, revisionNumber)
+      entries.set(row.id, { row, version, revisionNumber })
+    }
+  }
   return entries
 }
 type ImportedSlip = Pick<

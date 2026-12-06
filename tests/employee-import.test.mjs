@@ -47,15 +47,28 @@ test('同月按工号更新工资条，保留其他员工的签名、原链接�
   const initial = readState()
   for (const e of initial.state.employees) e.dingUserId = e.id
   saveState(initial.rev, initial.state)
+  const recipients = []
   t.mock.method(globalThis, 'fetch', async (url, options) => {
     if (String(url).includes('oauth2'))
       return Response.json({ accessToken: 'token', expireIn: 7200 })
+    if (String(url).includes('getsendresult'))
+      return Response.json({
+        errcode: 0,
+        send_result: {
+          unread_user_id_list: [
+            recipients[JSON.parse(options.body).task_id - 1],
+          ],
+        },
+      })
     if (String(url).includes('getuserinfo'))
       return Response.json({
         errcode: 0,
         result: { userid: JSON.parse(options.body).code },
       })
-    return Response.json({ errcode: 0, task_id: 1 })
+    return Response.json({
+      errcode: 0,
+      task_id: recipients.push(JSON.parse(options.body).userid_list),
+    })
   })
   const ids = new Map()
   for (const row of rows) {
