@@ -20,7 +20,13 @@ export function Login({ error, page }: { error: string; page?: string }) {
             <Wallet size={22} aria-hidden="true" />
             <span>薪酬工作台</span>
           </div>
-          <img src={ledgerArt} alt="" width={1080} height={810} />
+          <img
+            src={ledgerArt}
+            draggable={false}
+            alt=""
+            width={1080}
+            height={810}
+          />
         </div>
         <section className="login-fields" aria-labelledby="login-title">
           <h1 id="login-title">登录</h1>

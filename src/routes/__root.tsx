@@ -22,6 +22,13 @@ export const Route = createRootRoute({
       { title: '薪酬工作台' },
     ],
     links: [
+      { rel: 'icon', href: '/favicon.ico', sizes: '16x16 32x32 48x48 64x64' },
+      {
+        rel: 'icon',
+        href: '/favicon.svg',
+        type: 'image/svg+xml',
+        sizes: 'any',
+      },
       { rel: 'stylesheet', href: lobeGlobal },
       { rel: 'stylesheet', href: lobeTheme },
       { rel: 'stylesheet', href: lobeStyles },
