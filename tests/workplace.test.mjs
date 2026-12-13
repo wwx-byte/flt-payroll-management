@@ -305,6 +305,46 @@ test(
     await page.unroute('**/api/state')
     await page.reload()
     await page.getByRole('button', { name: '编辑' }).click()
+    const lookupButton = await page
+      .getByRole('button', { name: '获取', exact: true })
+      .boundingBox()
+    const userIdInput = await page.getByLabel('钉钉 userId').boundingBox()
+    const userIdLabel = await page
+      .locator('.ding-user-field label')
+      .boundingBox()
+    assert.ok(Math.abs(lookupButton.y - userIdLabel.y) < 8)
+    assert.ok(lookupButton.y + lookupButton.height <= userIdInput.y + 1)
+    let lookupFailed = true
+    await page.route('**/api/employees/ding-user', (route) => {
+      assert.deepEqual(route.request().postDataJSON(), {
+        name: '测试员工',
+        employeeId: 'TEST-001',
+      })
+      return route.fulfill({
+        status: lookupFailed ? 400 : 200,
+        contentType: 'application/json',
+        body: JSON.stringify(
+          lookupFailed
+            ? {
+                defined: true,
+                code: 'BAD_REQUEST',
+                status: 400,
+                message: '未找到姓名和工号均匹配的钉钉员工。',
+              }
+            : { userId: 'auto-user' },
+        ),
+      })
+    })
+    await page.getByLabel('钉钉 userId').fill('keep-user')
+    await page.getByRole('button', { name: '获取', exact: true }).click()
+    const lookupError = page.getByRole('dialog', { name: '获取 userId 失败' })
+    await expect(lookupError).toContainText('未找到姓名和工号均匹配')
+    await lookupError.getByRole('button', { name: '知道了' }).click()
+    await expect(page.getByLabel('钉钉 userId')).toHaveValue('keep-user')
+    lookupFailed = false
+    await page.getByRole('button', { name: '获取', exact: true }).click()
+    await expect(page.getByLabel('钉钉 userId')).toHaveValue('auto-user')
+    await page.unroute('**/api/employees/ding-user')
     await page
       .getByRole('dialog')
       .getByLabel('钉钉 userId')

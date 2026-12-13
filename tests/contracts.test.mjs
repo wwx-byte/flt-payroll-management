@@ -15,6 +15,7 @@ test('Python / Node SQLite、认证、版本和事务兼容', async (t) => {
       body: new URLSearchParams(fields),
     })
   assert.equal((await fetch(origin + '/api/state')).status, 401)
+  assert.equal((await fetch(origin + '/api/employees/ding-user')).status, 401)
   assert.equal(
     (
       await form(
@@ -54,6 +55,16 @@ test('Python / Node SQLite、认证、版本和事务兼容', async (t) => {
   const login = await form('/login', { username: 'admin', password })
   assert.equal(login.status, 303)
   const cookie = login.headers.get('set-cookie').split(';')[0]
+  assert.equal(
+    (
+      await fetch(origin + '/api/employees/ding-user', {
+        method: 'POST',
+        headers: { cookie, origin, 'content-type': 'application/json' },
+        body: JSON.stringify({ name: ' ', employeeId: 'TEST-001' }),
+      })
+    ).status,
+    400,
+  )
   const read = async () =>
     (await fetch(origin + '/api/state', { headers: { cookie } })).json()
   const save = (body) =>

@@ -559,6 +559,14 @@ body:has(.receipt-error) {
   overflow-y: auto !important;
 }
 
+.ding-user-field {
+  position: relative;
+}
+.ding-user-field > .ding-user-lookup {
+  position: absolute;
+  top: var(--lobe-form-item-padding-block, 16px);
+  right: 0;
+}
 .table-row-actions {
   display: inline-flex;
   column-gap: 8px;

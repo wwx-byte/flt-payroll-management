@@ -4,6 +4,7 @@ import { Button, Heading, Link, Table } from './components'
 import { matching, SearchPanel, type SearchProps } from './employee-search'
 import { recentStandard } from './model'
 import { useWorkspace } from './context'
+import { EmployeeUserIdSync } from './employee-user-id-sync'
 
 export function Employees({ search, setSearch }: SearchProps) {
   const { state, show } = useWorkspace()
@@ -17,6 +18,7 @@ export function Employees({ search, setSearch }: SearchProps) {
         scope="employee"
         action={
           <div className={c('actions')}>
+            <EmployeeUserIdSync />
             <Button onClick={() => show({ kind: 'importUserIds' })}>
               导入 userId
             </Button>

@@ -123,6 +123,11 @@ const confirmationSchema = z.object({
 })
 export type Confirmation = z.infer<typeof confirmationSchema>
 export const contract = {
+  findDingUser: operation
+    .errors({ BAD_REQUEST: { status: 400 } })
+    .route({ method: 'POST', path: '/employees/ding-user' })
+    .input(z.object({ name: text, employeeId: text }))
+    .output(z.object({ userId: dingUserId })),
   noticeTemplate: operation
     .route({ method: 'GET', path: '/settings/notice-template' })
     .output(noticeTemplate),

@@ -5,9 +5,11 @@ import {
 import Select from '@lobehub/ui/es/Select/index'
 import { Button as LobeButton } from '@lobehub/ui/es/Button/index'
 import { Input } from '@lobehub/ui/es/Input/index'
+import { Modal } from '@lobehub/ui/es/Modal/index'
 import { useState } from 'react'
 import { Form, useForm } from '@lobehub/ui/form'
 import { dingUserId, type Employee, type Standard } from '../api/contract'
+import { payrollClient } from '../api/client'
 import { useWorkspace } from './context'
 import { Link, Table } from './components'
 import { money, standardAmount } from './model'
@@ -85,19 +87,118 @@ export function History({ employee }: { employee: Employee }) {
     </div>
   )
 }
+function DingUserIdField({
+  form,
+  employeeId,
+  busy = false,
+  lookupBusy,
+  setLookupBusy,
+}: {
+  form: {
+    getValues: () => { name: string; id?: string }
+    setValue: (name: 'dingUserId', value: string) => void
+  }
+  employeeId?: string
+  busy?: boolean
+  lookupBusy: boolean
+  setLookupBusy: (value: boolean) => void
+}) {
+  const { state } = useWorkspace()
+  const [lookupError, setLookupError] = useState('')
+  async function lookupUser() {
+    if (busy || lookupBusy) return
+    const values = form.getValues()
+    const name = values.name.trim()
+    const id = employeeId ?? values.id?.trim()
+    if (!name || !id) {
+      setLookupError('请先填写工号和姓名。')
+      return
+    }
+    setLookupBusy(true)
+    try {
+      const { userId } = await payrollClient(location.origin).findDingUser({
+        name,
+        employeeId: id,
+      })
+      if (
+        state.employees.some(
+          (other) => other.id !== employeeId && other.dingUserId === userId,
+        )
+      )
+        throw Error('匹配到的 userId 已绑定其他员工，请核对后重试。')
+      form.setValue('dingUserId', userId)
+    } catch (error) {
+      setLookupError(
+        error instanceof Error ? error.message : '获取 userId 失败，请重试。',
+      )
+    } finally {
+      setLookupBusy(false)
+    }
+  }
+  return (
+    <>
+      <div className="ding-user-field">
+        <Form.Field
+          name="dingUserId"
+          label="钉钉 userId"
+          extra={employeeId ? '留空解除绑定' : undefined}
+          validate={(input) => {
+            const value = input.trim()
+            if (
+              value &&
+              (!dingUserId.safeParse(value).success ||
+                state.employees.some(
+                  (other) =>
+                    other.id !== employeeId && other.dingUserId === value,
+                ))
+            )
+              return 'userId 格式无效或已绑定其他员工。'
+          }}
+        >
+          <Input placeholder="输入钉钉 userId" disabled={busy || lookupBusy} />
+        </Form.Field>
+        <LobeButton
+          className="ding-user-lookup"
+          htmlType="button"
+          type="link"
+          size="small"
+          onClick={lookupUser}
+          loading={lookupBusy}
+          disabled={busy}
+        >
+          获取
+        </LobeButton>
+      </div>
+      <Modal
+        open={Boolean(lookupError)}
+        title="获取 userId 失败"
+        onCancel={() => setLookupError('')}
+        footer={
+          <LobeButton onClick={() => setLookupError('')}>知道了</LobeButton>
+        }
+      >
+        {lookupError}
+      </Modal>
+    </>
+  )
+}
+
 export function EmployeeForm({ employee }: { employee?: Employee }) {
   const { state, save, show, notify } = useWorkspace()
+  const [lookupBusy, setLookupBusy] = useState(false)
   const form = useForm({
     initialValues: {
       id: '',
       name: '',
       dept: '',
+      dingUserId: '',
       date: null as string | null,
       type: '试用期' as Standard['type'],
       amount: '',
       note: '',
     },
     async onSubmit(values) {
+      if (lookupBusy) return
       const next = structuredClone(state)
       if (employee) {
         const { date, type, amount, note } = values
@@ -122,6 +223,9 @@ export function EmployeeForm({ employee }: { employee?: Employee }) {
           name: values.name.trim(),
           dept: values.dept.trim(),
           history: [],
+          ...(values.dingUserId.trim()
+            ? { dingUserId: values.dingUserId.trim() }
+            : {}),
         })
         if (await save(next)) {
           show(null)
@@ -211,14 +315,16 @@ export function EmployeeForm({ employee }: { employee?: Employee }) {
             >
               <Input
                 aria-required
+                disabled={lookupBusy}
                 placeholder={'输入' + label}
                 maxLength={max}
               />
             </Form.Field>
           ))}
+          <DingUserIdField {...{ form, lookupBusy, setLookupBusy }} />
         </>
       )}
-      <LobeButton htmlType="submit" type="primary">
+      <LobeButton htmlType="submit" type="primary" disabled={lookupBusy}>
         保存
       </LobeButton>
     </Form>
@@ -228,6 +334,7 @@ export function EmployeeForm({ employee }: { employee?: Employee }) {
 export function EditEmployeeForm({ employee }: { employee: Employee }) {
   const { state, save, show, notify } = useWorkspace()
   const [busy, setBusy] = useState(false)
+  const [lookupBusy, setLookupBusy] = useState(false)
   const form = useForm({
     initialValues: {
       name: employee.name,
@@ -235,7 +342,7 @@ export function EditEmployeeForm({ employee }: { employee: Employee }) {
       dingUserId: employee.dingUserId || '',
     },
     async onSubmit(values) {
-      if (busy) return
+      if (busy || lookupBusy) return
       const value = values.dingUserId.trim()
       const name = values.name.trim()
       const dept = values.dept.trim()
@@ -272,7 +379,7 @@ export function EditEmployeeForm({ employee }: { employee: Employee }) {
         label="姓名"
         validate={(value) => (value.trim() ? undefined : '请输入姓名。')}
       >
-        <Input maxLength={60} disabled={busy} autoFocus />
+        <Input maxLength={60} disabled={busy || lookupBusy} autoFocus />
       </Form.Field>
       <Form.Field
         name="dept"
@@ -281,26 +388,16 @@ export function EditEmployeeForm({ employee }: { employee: Employee }) {
       >
         <Input maxLength={60} disabled={busy} />
       </Form.Field>
-      <Form.Field
-        name="dingUserId"
-        label="钉钉 userId"
-        extra="留空解除绑定"
-        validate={(input) => {
-          const value = input.trim()
-          if (
-            value &&
-            (!dingUserId.safeParse(value).success ||
-              state.employees.some(
-                (other) =>
-                  other.id !== employee.id && other.dingUserId === value,
-              ))
-          )
-            return 'userId 格式无效或已绑定其他员工。'
-        }}
+      <DingUserIdField
+        {...{ form, busy, lookupBusy, setLookupBusy }}
+        employeeId={employee.id}
+      />
+      <LobeButton
+        htmlType="submit"
+        type="primary"
+        loading={busy}
+        disabled={lookupBusy}
       >
-        <Input placeholder="输入钉钉 userId" disabled={busy} />
-      </Form.Field>
-      <LobeButton htmlType="submit" type="primary" loading={busy}>
         保存
       </LobeButton>
     </Form>

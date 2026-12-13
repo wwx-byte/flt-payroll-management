@@ -3,6 +3,7 @@ import { OpenAPIHandler } from '@orpc/openapi/fetch'
 import { contract } from '../api/contract'
 import { readConfirmation } from './receipt'
 import { pushNotice } from './ding-notice'
+import { findDingUser } from './ding-user'
 import {
   database,
   readState,
@@ -26,6 +27,7 @@ const save = api.save.handler(({ input }) => {
   }
 })
 export const handler = new OpenAPIHandler({
+  findDingUser: api.findDingUser.handler(({ input }) => findDingUser(input)),
   confirmation: api.confirmation.handler(({ input }) =>
     readConfirmation(input.month, input.version, input.employeeId),
   ),
