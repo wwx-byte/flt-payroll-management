@@ -81,6 +81,39 @@ export function SlipTable({
     onError: (error) => notify(error.message, 'error'),
     onSettled: () => refreshNotices().then(() => {}),
   })
+  async function copyAddress(address: string) {
+    let copied = false
+    try {
+      await navigator.clipboard.writeText(address)
+      copied = true
+    } catch {
+      // LAN HTTP pages may not expose the Clipboard API.
+      const input = document.createElement('textarea')
+      input.value = address
+      input.readOnly = true
+      input.style.position = 'fixed'
+      input.style.opacity = '0'
+      const focused = document.activeElement
+      document.body.append(input)
+      try {
+        input.focus({ preventScroll: true })
+        input.select()
+        copied = document.execCommand('copy')
+      } catch {
+        copied = false
+      } finally {
+        input.remove()
+        if (focused instanceof HTMLElement)
+          focused.focus({ preventScroll: true })
+      }
+    }
+    notify(
+      copied
+        ? '工资条地址已复制。'
+        : '复制失败，请检查浏览器剪贴板权限后重试。',
+      copied ? 'success' : 'error',
+    )
+  }
   function sendButton(row: Slip, version: Version, revisionNumber: number) {
     const user = state.employees.find((e) => e.id === row.id)?.dingUserId
     const status = version && noticeFor(month, version.number, row.id)?.status
@@ -242,6 +275,17 @@ export function SlipTable({
                 <>
                   <Divider orientation="vertical" />
                   {sendButton(row, ownVersion, revisionNumber)}
+                  {noticesReady && notice?.receiptUrl && (
+                    <>
+                      <Divider orientation="vertical" />
+                      <LobeButton
+                        type="link"
+                        onClick={() => void copyAddress(notice.receiptUrl!)}
+                      >
+                        复制地址
+                      </LobeButton>
+                    </>
+                  )}
                   {canWithdraw && (
                     <>
                       <Divider orientation="vertical" />

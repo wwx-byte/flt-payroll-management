@@ -418,6 +418,7 @@ test(
     const { DatabaseSync } = await import('node:sqlite')
     const db = new DatabaseSync(join(root, 'data', 'payroll.sqlite3'))
     t.after(() => db.close())
+    await expect(page.getByRole('button', { name: '复制地址' })).toHaveCount(0)
     const browserReceipt = '/receipt/11111111-1111-4111-8111-111111111111'
     let blockedPush = true
     await page.route('**/api/notices', async (route) => {
@@ -456,6 +457,41 @@ test(
       page.getByText('工作通知已送达。', { exact: true }).first(),
     ).toBeVisible()
     const slipRows = page.locator('#payslip-results')
+    await page.context().grantPermissions(['clipboard-read', 'clipboard-write'])
+    const copyAddress = slipRows.getByRole('button', { name: '复制地址' })
+    await copyAddress.click()
+    await expect
+      .poll(() => page.evaluate(() => navigator.clipboard.readText()))
+      .toBe(url + browserReceipt)
+    await expect(
+      page.getByText('工资条地址已复制。', { exact: true }).first(),
+    ).toBeVisible()
+    await page.evaluate(() => navigator.clipboard.writeText('before-fallback'))
+    await page.evaluate(() => {
+      window.originalClipboard = navigator.clipboard
+      Object.defineProperty(navigator, 'clipboard', {
+        configurable: true,
+        value: undefined,
+      })
+    })
+    await copyAddress.click()
+    await expect
+      .poll(() => page.evaluate(() => window.originalClipboard.readText()))
+      .toBe(url + browserReceipt)
+    await page.evaluate(() => {
+      window.originalExecCommand = document.execCommand
+      document.execCommand = () => false
+    })
+    await copyAddress.click()
+    await expect(
+      page
+        .getByText('复制失败，请检查浏览器剪贴板权限后重试。', { exact: true })
+        .first(),
+    ).toBeVisible()
+    await page.evaluate(() => {
+      delete navigator.clipboard
+      document.execCommand = window.originalExecCommand
+    })
     await expect(
       slipRows.getByRole('columnheader', { name: '确认时间' }),
     ).toHaveCount(0)
@@ -861,6 +897,7 @@ test(
     await expect(revisedActions).toHaveText([
       '详情',
       '钉钉推送',
+      '复制地址',
       '撤回',
       '历史版本',
     ])
@@ -882,6 +919,7 @@ test(
     await withdrawal.getByRole('button', { name: '确认撤回' }).click()
     await expect(page.locator('.page-head')).toContainText('待发放 2 人')
     assert.equal(withdrawals, 1)
+    await expect(button('复制地址')).toHaveCount(0)
     await statusFilter.click()
     await expect(
       page.getByRole('option', { name: '已撤回', exact: true }),
