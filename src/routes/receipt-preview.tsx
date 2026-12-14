@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useState } from 'react'
 import { Modal } from '@lobehub/ui/es/Modal/index'
 import { Button } from '@lobehub/ui/es/Button/index'
 import { createFileRoute, notFound, redirect } from '@tanstack/react-router'
@@ -9,7 +9,6 @@ import { authenticated } from '../server/auth'
 import { previewReceipt } from '../server/receipt'
 import { slipTitle } from '../api/receipt-message'
 import { ReceiptContent } from '../ui/receipt'
-import { loadPayrollParser } from '../ui/excel'
 
 const params = z.object({
   month: z.string().regex(/^\d{4}-(0[1-9]|1[0-2])$/),
@@ -37,20 +36,11 @@ export const Route = createFileRoute('/receipt-preview')({
 function ReceiptPreview() {
   const slip = Route.useLoaderData()
   const [complete, setComplete] = useState(false)
-  const [ready, setReady] = useState(false)
-  const [failed, setFailed] = useState(false)
-  useEffect(() => {
-    void loadPayrollParser().then(
-      () => setReady(true),
-      () => setFailed(true),
-    )
-  }, [])
   return (
     <>
       <ReceiptContent
         title={slip.title}
-        slip={ready ? slip : undefined}
-        status={failed ? '工资明细组件加载失败，请刷新重试。' : undefined}
+        slip={slip}
         signed={slip.signed}
         onSubmit={() => setComplete(true)}
       />

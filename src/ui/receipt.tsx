@@ -13,7 +13,6 @@ import type { Signature } from '../api/signature'
 import { SignaturePad } from './signature-pad'
 import type { SlipDetailsData } from '../server/receipt'
 import { SlipDetails } from './slip-details'
-import { loadPayrollParser } from './excel'
 import { classes as c } from './styles'
 
 type DingTalk = {
@@ -87,15 +86,17 @@ export function Receipt({
   title,
   corpId,
   clientId,
+  initialSlip,
 }: {
   title: string
   corpId?: string
   clientId?: string
+  initialSlip?: ReceiptData
 }) {
   const [unavailable, setUnavailable] = useState(false)
-  const [status, setStatus] = useState('正在读取工资条…')
-  const [slip, setSlip] = useState<ReceiptData>()
-  const [busy, setBusy] = useState(true)
+  const [status, setStatus] = useState(initialSlip ? '' : '正在读取工资条…')
+  const [slip, setSlip] = useState<ReceiptData | undefined>(initialSlip)
+  const [busy, setBusy] = useState(!initialSlip)
   const load = useCallback(
     async (action: 'view' | 'confirm', signature?: Signature) => {
       setBusy(true)
@@ -194,8 +195,6 @@ export function Receipt({
           setUnavailable(true)
           return
         }
-        stage = 'RECEIPT_ASSET'
-        await withTimeout(loadPayrollParser(), stage)
         setSlip(data)
         setStatus('')
       } catch (error) {
@@ -215,6 +214,7 @@ export function Receipt({
   )
   useEffect(() => {
     let active = true
+    if (initialSlip) return
     if (!corpId) {
       queueMicrotask(() => {
         if (active) void load('view')
@@ -264,7 +264,7 @@ export function Receipt({
       script.onerror = null
       script.remove()
     }
-  }, [load, corpId])
+  }, [load, corpId, initialSlip])
   if (unavailable) return <ReceiptError message={unavailableMessage} />
   return (
     <ReceiptContent

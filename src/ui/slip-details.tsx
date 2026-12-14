@@ -1,3 +1,4 @@
+import { groupDetails } from '../api/slip-groups'
 import { Alert } from '@lobehub/ui/es/Alert/index'
 import type { SlipDetailsData } from '../server/receipt'
 import { Totals } from './components'
@@ -13,7 +14,7 @@ export function SlipDetails({
   confirmed = false,
   confirmation,
 }: SlipDetailsData & { employeeView?: boolean; confirmed?: boolean }) {
-  const groups = PayrollImport.groupDetails(row.details)
+  const groups = groupDetails(row.details)
   const correction = row.correction
   return (
     <>

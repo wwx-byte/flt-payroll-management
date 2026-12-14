@@ -21,7 +21,9 @@ function ReceiptPage() {
   const config = Route.useLoaderData()
   const { _splat } = Route.useParams()
   if (config.verifyReceiptUser === false)
-    return <Receipt title={config.title} key={_splat} />
+    return (
+      <Receipt title={config.title} initialSlip={config.slip} key={_splat} />
+    )
   if (config.corpId !== undefined)
     return (
       <Receipt

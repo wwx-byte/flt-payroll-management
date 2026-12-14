@@ -332,23 +332,30 @@ export async function receipt(request: Request, id: string) {
         'INSERT INTO payslip_receipt(confirmedAt,signature,payslip_id,recipient) VALUES(?,?,?,?)',
       ).run(confirmedAt, JSON.stringify(signature!.data), row.payslip_id, user)
     }
-    return Response.json({
-      month: row.month,
-      version: slip.version,
-      row: slip.row,
-      current: slip.current,
-      signed: slip.signed || !!confirmedAt,
-      confirmation:
-        slip.confirmation ??
-        (confirmedAt
-          ? readConfirmation(
-              String(row.month),
-              Number(row.version),
-              String(row.employeeId),
-            )
-          : null),
-      confirmedAt,
-    })
+    return Response.json(noticeSlip({ ...row, confirmedAt }))
+  }
+}
+
+function noticeSlip(notice: NonNullable<ReturnType<typeof employeeNotice>>) {
+  const slip = previewReceipt(
+    String(notice.month),
+    Number(notice.version),
+    String(notice.employeeId),
+  )
+  if (!slip) return null
+  return {
+    ...slip,
+    signed: slip.signed || !!notice.confirmedAt,
+    confirmation:
+      slip.confirmation ??
+      (notice.confirmedAt
+        ? readConfirmation(
+            String(notice.month),
+            Number(notice.version),
+            String(notice.employeeId),
+          )
+        : null),
+    confirmedAt: notice.confirmedAt,
   }
 }
 
@@ -363,8 +370,11 @@ export function receiptConfig(id: string) {
     return { error: unavailableMessage, status: 410 }
   if (!notice) return { error: '通知不存在，请联系管理员。', status: 404 }
   const title = slipTitle(String(notice.month))
-  if (!systemSettings().verifyReceiptUser)
-    return { verifyReceiptUser: false as const, title }
+  if (!systemSettings().verifyReceiptUser) {
+    const slip = noticeSlip(notice)
+    if (!slip) return { error: '工资条不存在。', status: 404 }
+    return { verifyReceiptUser: false as const, title, slip }
+  }
   const corpId = process.env.DINGTALK_CORP_ID
   if (!corpId?.trim())
     return {

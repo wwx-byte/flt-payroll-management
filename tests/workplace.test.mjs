@@ -1385,7 +1385,27 @@ test(
       headers,
       form: { username: 'admin', password },
     })
+    const protectedHtml = await (
+      await page.request.get(unconfigured + '/receipt/' + id)
+    ).text()
+    assert.ok(!protectedHtml.includes('测试员工'))
     assert.equal((await toggle(false)).status(), 200)
+    const noJs = await browser.newContext({ javaScriptEnabled: false })
+    const staticPage = await noJs.newPage()
+    const receiptUrl = unconfigured + '/receipt/' + id
+    const initialPage = await staticPage.goto(receiptUrl)
+    assert.equal(initialPage.status(), 200)
+    assert.equal(initialPage.headers()['cache-control'], 'no-store')
+    await expect(staticPage.getByText('¥1,000.00')).toBeVisible()
+    await expect(
+      staticPage.getByText('基本工资', { exact: true }),
+    ).toBeVisible()
+    await expect(staticPage.getByText('正在读取工资条…')).toHaveCount(0)
+    const receiptActions = []
+    page.on('request', (request) => {
+      if (request.method() === 'POST' && request.url() === receiptUrl)
+        receiptActions.push(request.postDataJSON().action)
+    })
     const sdkRequests = []
     page.on('request', (request) => {
       if (request.url().startsWith('https://g.alicdn.com/'))
@@ -1394,6 +1414,7 @@ test(
     await page.goto(unconfigured + '/receipt/' + id)
     await expect(page.getByText('¥1,000.00')).toBeVisible()
     assert.deepEqual(sdkRequests, [])
+    assert.deepEqual(receiptActions, [])
     const confirm = (target) =>
       page.request.post(unconfigured + '/receipt/' + target, {
         headers,
@@ -1409,6 +1430,17 @@ test(
       })
     assert.equal((await confirm(withdrawnId)).status(), 410)
     assert.equal((await confirm(id)).status(), 200)
+    await staticPage.reload()
+    await expect(
+      staticPage.getByRole('img', { name: '手写签名' }),
+    ).toBeVisible()
+    await expect(staticPage.getByLabel('签收记录')).toContainText('确认时间')
+    const withdrawnPage = await staticPage.goto(
+      unconfigured + '/receipt/' + withdrawnId,
+    )
+    assert.equal(withdrawnPage.status(), 410)
+    await expect(staticPage.getByText('¥1,000.00')).toHaveCount(0)
+    await noJs.close()
     await page.reload()
     await expect(page.getByRole('img', { name: '手写签名' })).toBeVisible()
     await expect(

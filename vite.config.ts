@@ -24,7 +24,7 @@ export default defineConfig({
     tanstackStart({ router: { generatedRouteTree: 'route-tree.gen.ts' } }),
     stylex.vite({ useCSSLayers: true }),
     react(),
-    nitro({ preset: 'node-server' }),
+    nitro({ preset: 'node-server', compressPublicAssets: true }),
   ],
   build: { outDir: 'build' },
   server: {

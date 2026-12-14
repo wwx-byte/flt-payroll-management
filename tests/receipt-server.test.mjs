@@ -78,6 +78,11 @@ test('员工专用端口只允许工资条及资源，保留明细读取和签�
     (await fetch(origin + asset)).headers.get('content-type'),
     /javascript/,
   )
+  const compressed = await fetch(origin + asset, {
+    headers: { 'Accept-Encoding': 'gzip' },
+  })
+  assert.equal(compressed.headers.get('content-encoding'), 'gzip')
+  assert.ok((await compressed.text()).length > 0)
   const view = await post({ action: 'view' })
   assert.equal(view.status, 200)
   assert.equal((await view.json()).row.id, 'TEST-001')
