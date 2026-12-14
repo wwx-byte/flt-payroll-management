@@ -99,4 +99,37 @@ test('员工专用端口只允许工资条及资源，保留明细读取和签�
     db.prepare('SELECT confirmedAt FROM payslip_receipt').get().confirmedAt,
   )
   assert.equal((await fetch(internal + '/login')).status, 200)
+  const previousOrigin = process.env.PAYROLL_PUBLIC_ORIGIN
+  process.env.PAYROLL_PUBLIC_ORIGIN = 'https://receipt.example.test'
+  t.after(() => {
+    if (previousOrigin === undefined) delete process.env.PAYROLL_PUBLIC_ORIGIN
+    else process.env.PAYROLL_PUBLIC_ORIGIN = previousOrigin
+  })
+  const publicServer = receiptServer(Number(new URL(internal).port))
+  publicServer.listen(0, '127.0.0.1')
+  await once(publicServer, 'listening')
+  t.after(
+    () =>
+      new Promise((resolve) => {
+        publicServer.closeAllConnections()
+        publicServer.close(resolve)
+      }),
+  )
+  const publicAddress =
+    'http://127.0.0.1:' + publicServer.address().port + '/receipt/' + id
+  for (const [source, status] of [
+    ['https://receipt.example.test', 200],
+    ['https://wrong.example.test', 403],
+  ]) {
+    const response = await fetch(publicAddress, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Origin: source,
+        'X-Forwarded-Proto': 'http',
+      },
+      body: JSON.stringify({ action: 'view' }),
+    })
+    assert.equal(response.status, status)
+  }
 })

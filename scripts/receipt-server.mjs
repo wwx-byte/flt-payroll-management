@@ -1,6 +1,14 @@
 import { createServer, request } from 'node:http'
 
 export function receiptServer(upstreamPort) {
+  const publicOrigin = process.env.PAYROLL_PUBLIC_ORIGIN
+  const publicUrl = publicOrigin ? new URL(publicOrigin) : undefined
+  if (
+    publicUrl &&
+    (!['http:', 'https:'].includes(publicUrl.protocol) ||
+      publicUrl.origin !== publicOrigin)
+  )
+    throw new Error('PAYROLL_PUBLIC_ORIGIN 必须为不含路径的 HTTP 或 HTTPS 源。')
   return createServer((incoming, outgoing) => {
     const path = (incoming.url || '').split('?')[0]
     const receipt =
@@ -29,7 +37,16 @@ export function receiptServer(upstreamPort) {
         port: upstreamPort,
         path: incoming.url,
         method: incoming.method,
-        headers: incoming.headers,
+        headers: {
+          ...incoming.headers,
+          // TLS may terminate at the tunnel without forwarding Host or protocol.
+          ...(publicUrl
+            ? {
+                host: publicUrl.host,
+                'x-forwarded-proto': publicUrl.protocol.slice(0, -1),
+              }
+            : {}),
+        },
       },
       (response) => {
         outgoing.writeHead(response.statusCode, response.headers)
