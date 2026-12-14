@@ -492,6 +492,33 @@ test(
       delete navigator.clipboard
       document.execCommand = window.originalExecCommand
     })
+    const todoPublication = db
+      .prepare('SELECT payslip_id FROM ding_notice WHERE receiptId=?')
+      .get(browserReceipt.split('/').pop())
+    db.prepare(
+      'INSERT INTO ding_todo(payslip_id,creator_user_id,error) VALUES(?,?,?)',
+    ).run(todoPublication.payslip_id, 'synthetic-creator', '模拟待办权限不足')
+    await page.reload()
+    await expect(
+      slipRows.getByText('待办同步失败', { exact: true }),
+    ).toBeVisible()
+    await slipRows.getByText('待办同步失败', { exact: true }).hover()
+    await expect(
+      page.getByText('模拟待办权限不足', { exact: true }),
+    ).toBeVisible()
+    const todoNotice = (
+      await (await page.request.get(url + '/api/notices?month=2026-10')).json()
+    ).find((item) => item.employeeId === 'TEST-001')
+    assert.equal(todoNotice.todoState, 'pending')
+    assert.equal(todoNotice.todoError, '模拟待办权限不足')
+    assert.equal(todoNotice.creator_user_id, undefined)
+    db.prepare('DELETE FROM ding_todo WHERE payslip_id=?').run(
+      todoPublication.payslip_id,
+    )
+    await page.reload()
+    await expect(
+      slipRows.getByText('待办同步失败', { exact: true }),
+    ).toHaveCount(0)
     await expect(
       slipRows.getByRole('columnheader', { name: '确认时间' }),
     ).toHaveCount(0)

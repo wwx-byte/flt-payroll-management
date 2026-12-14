@@ -1,3 +1,4 @@
+import { startDingTodoSync } from './server/ding-todo'
 import { dingTalkSdkUrl } from './api/receipt-message'
 import { randomBytes } from 'node:crypto'
 import {
@@ -11,6 +12,7 @@ import { receipt, receiptConfig } from './server/receipt'
 import { database } from './server/store'
 
 const render = createStartHandler(defaultStreamHandler)
+startDingTodoSync()
 async function dispatch(request: Request, nonce: string) {
   request.headers.delete('x-payroll-login-error')
   request.headers.set('x-payroll-render-nonce', nonce)

@@ -2,7 +2,10 @@ import { execFileSync } from 'node:child_process'
 import { globSync, mkdirSync, writeFileSync } from 'node:fs'
 
 mkdirSync('release', { recursive: true })
-const assets = { 'scripts/start.mjs': 'scripts/start.mjs' }
+const assets = {
+  'scripts/start.mjs': 'scripts/start.mjs',
+  'scripts/receipt-server.mjs': 'scripts/receipt-server.mjs',
+}
 for (const file of globSync('.output/{public,server}/**/*', {
   withFileTypes: true,
 })) {

@@ -172,6 +172,8 @@ export const contract = {
           status: z.string(),
           confirmedAt: z.string().optional(),
           receiptUrl: z.string().optional(),
+          todoState: z.string().optional(),
+          todoError: z.string().optional(),
         }),
       ),
     ),

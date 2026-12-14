@@ -3,6 +3,7 @@ import { OpenAPIHandler } from '@orpc/openapi/fetch'
 import { contract } from '../api/contract'
 import { readConfirmation } from './receipt'
 import { pushNotice } from './ding-notice'
+import { receiptAddress } from './receipt-url'
 import { findDingUser } from './ding-user'
 import {
   database,
@@ -59,10 +60,10 @@ export const handler = new OpenAPIHandler({
   notices: api.notices.handler(({ input }) =>
     database()
       .prepare(
-        "SELECT month,version,employeeId,confirmedAt,CASE WHEN status<>'withdrawn' AND (published_at IS NOT NULL OR status IN ('unknown','accepted')) THEN receiptId END AS linkId,receiptUrl,CASE WHEN confirmedAt IS NOT NULL THEN 'confirmed' ELSE status END AS status FROM ding_notice" +
-          ('month' in input ? ' WHERE month=?' : '') +
+        "SELECT n.month,n.version,n.employeeId,n.confirmedAt,CASE WHEN n.status<>'withdrawn' AND (n.published_at IS NOT NULL OR n.status IN ('unknown','accepted')) THEN n.receiptId END AS linkId,n.receiptUrl,CASE WHEN n.confirmedAt IS NOT NULL THEN 'confirmed' ELSE n.status END AS status,t.state AS todoState,t.error AS todoError FROM ding_notice n LEFT JOIN ding_todo t USING(payslip_id)" +
+          ('month' in input ? ' WHERE n.month=?' : '') +
           ('version' in input && input.version !== undefined
-            ? ' AND version=?'
+            ? ' AND n.version=?'
             : ''),
       )
       .all(
@@ -78,11 +79,12 @@ export const handler = new OpenAPIHandler({
         status: String(row.status),
         confirmedAt:
           typeof row.confirmedAt === 'string' ? row.confirmedAt : undefined,
+        todoState:
+          typeof row.todoState === 'string' ? row.todoState : undefined,
+        todoError:
+          typeof row.todoError === 'string' ? row.todoError : undefined,
         receiptUrl: row.linkId
-          ? typeof row.receiptUrl === 'string' &&
-            /^https?:\/\//i.test(row.receiptUrl)
-            ? row.receiptUrl
-            : '/receipt/' + encodeURIComponent(String(row.linkId))
+          ? receiptAddress(String(row.linkId), row.receiptUrl)
           : undefined,
       })),
   ),

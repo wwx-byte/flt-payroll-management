@@ -143,9 +143,19 @@ test('单人工作通知仅发给已绑定账号，超时与重复提交不会�
     .prepare('UPDATE ding_notice SET reminderDay=? WHERE receiptId=?')
     .run('2020-01-01', id)
   mode = 'accepted'
+  process.env.PAYROLL_PUBLIC_ORIGIN = 'https://public-payroll.example.test'
   const reminders = await Promise.allSettled([remind(), remind()])
   assert.equal(reminders.filter((r) => r.status === 'fulfilled').length, 1)
-  assert.equal(messages[3].single_url, messages[1].single_url)
+  assert.equal(
+    messages[3].single_url,
+    'https://public-payroll.example.test/receipt/' + id + '?showmenu=false',
+  )
+  assert.equal(
+    database()
+      .prepare('SELECT receiptUrl FROM ding_notice WHERE receiptId=?')
+      .get(id).receiptUrl,
+    'https://public-payroll.example.test/receipt/' + id,
+  )
   assert.equal(messages[0].single_url, messages[1].single_url)
   assert.deepEqual(
     database()

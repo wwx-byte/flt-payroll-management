@@ -1,3 +1,4 @@
+import { wakeDingTodos } from './ding-todo.ts'
 import { ORPCError } from '@orpc/server'
 import {
   clientReceiptErrors,
@@ -297,6 +298,7 @@ export async function receipt(request: Request, id: string) {
   try {
     const response = finish(fields.action)
     db.exec('COMMIT')
+    if (fields.action === 'confirm' && response.ok) wakeDingTodos()
     return response
   } catch (error) {
     db.exec('ROLLBACK')

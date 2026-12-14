@@ -1,3 +1,5 @@
+import { publicReceiptOrigin, receiptAddress } from './receipt-url.ts'
+import { wakeDingTodos } from './ding-todo.ts'
 import { randomUUID } from 'node:crypto'
 import { ORPCError } from '@orpc/server'
 import {
@@ -146,14 +148,8 @@ export async function pushNotice(input: {
     throw new ORPCError('SERVICE_UNAVAILABLE', {
       message: '请先配置钉钉应用凭据和 AgentId，并重启服务。',
     })
-  const origin = process.env.PAYROLL_PUBLIC_ORIGIN
-  if (
-    !origin ||
-    !URL.canParse(origin) ||
-    !['http:', 'https:'].includes(new URL(origin).protocol) ||
-    new URL(origin).origin !== origin ||
-    !process.env.DINGTALK_CORP_ID
-  )
+  const origin = publicReceiptOrigin()
+  if (!origin || !process.env.DINGTALK_CORP_ID)
     throw new ORPCError('SERVICE_UNAVAILABLE', {
       message: '请配置企业 CorpId 和员工可访问的 HTTP 或 HTTPS 确认页地址。',
     })
@@ -198,7 +194,7 @@ export async function pushNotice(input: {
           message: '今天已提交过签收提醒，请明天再试。',
         })
       const prior = db
-        .prepare(`UPDATE payslip SET sendingUntil=?, reminderDay=?, receiptUrl=COALESCE(receiptUrl, ? || '/receipt/' || receiptId)
+        .prepare(`UPDATE payslip SET sendingUntil=?, reminderDay=?, receiptUrl=? || '/receipt/' || receiptId
       WHERE active=1 AND month=? AND version=? AND employeeId=? AND recipient=? AND receiptId IS NOT NULL
       AND status IN ('accepted','unknown') AND sendingUntil<=? RETURNING payslip_id,receiptUrl`)
         .get(lease, day, origin, ...key, expectedUserId, now)
@@ -238,9 +234,7 @@ export async function pushNotice(input: {
         prior.receiptId
       ) {
         publicationId = Number(prior.payslip_id)
-        receiptUrl = String(
-          prior.receiptUrl || origin + '/receipt/' + prior.receiptId,
-        )
+        receiptUrl = receiptAddress(String(prior.receiptId), prior.receiptUrl)
         db.prepare(
           "UPDATE payslip SET status='unknown',sendingUntil=?,receiptUrl=? WHERE payslip_id=?",
         ).run(lease, receiptUrl, publicationId)
@@ -359,5 +353,6 @@ export async function pushNotice(input: {
     db.exec('ROLLBACK')
     throw error
   }
+  wakeDingTodos()
   return { status, message }
 }

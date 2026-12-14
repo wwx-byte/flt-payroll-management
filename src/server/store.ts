@@ -1,4 +1,4 @@
-import { migrateLedger, migrateNotices } from './relational.ts'
+import { migrateLedger, migrateNotices, migrateTodos } from './relational.ts'
 import { currentSlips, samePay } from '../api/slip-versions.ts'
 import { DatabaseSync } from 'node:sqlite'
 import {
@@ -14,6 +14,7 @@ import { resolve, join } from 'node:path'
 import { randomBytes, scryptSync } from 'node:crypto'
 import { isDeepStrictEqual } from 'node:util'
 import { ORPCError } from '@orpc/server'
+import { wakeDingTodos } from './ding-todo.ts'
 import type { PayrollState, NoticeTemplate } from '../api/contract'
 
 export function passwordHash(password: string, salt: Uint8Array) {
@@ -51,6 +52,7 @@ export function database() {
         )
         .get()
     ) {
+      migrateTodos(db)
       db.exec('COMMIT')
       connection = db
       return db
@@ -213,6 +215,7 @@ export function database() {
     )
     if (!relational) migrateLedger(db)
     migrateNotices(db)
+    migrateTodos(db)
     db.exec('COMMIT')
     connection = db
     return db
@@ -281,6 +284,7 @@ export function withdrawSlip({
       db.exec('UPDATE payroll_meta SET rev=rev+1 WHERE id=1')
     }
     db.exec('COMMIT')
+    wakeDingTodos()
     return { status: 'draft' as const }
   } catch (error) {
     db.exec('ROLLBACK')
@@ -356,6 +360,7 @@ export function saveState(rev: number, state: PayrollState) {
       JSON.stringify(state),
     )
     db.exec('COMMIT')
+    wakeDingTodos()
     return { rev: rev + 1 }
   } catch (error) {
     db.exec('ROLLBACK')

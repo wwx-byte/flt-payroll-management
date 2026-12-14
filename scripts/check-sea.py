@@ -21,7 +21,11 @@ with tempfile.TemporaryDirectory() as temp:
         sock.bind(("127.0.0.1", 0))
         port = sock.getsockname()[1]
     origin = f"http://127.0.0.1:{port}"
-    (deploy / ".env").write_text(f"HOST=192.0.2.1\nPORT={port}\n")
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        receipt_port = sock.getsockname()[1]
+    receipt_origin = f"http://127.0.0.1:{receipt_port}"
+    (deploy / ".env").write_text(f"HOST=192.0.2.1\nPORT={port}\nRECEIPT_PORT={receipt_port}\nRECEIPT_HOST=127.0.0.1\n")
     for revision in (0, 1):
         server = subprocess.Popen([binary], cwd=temp, env={})
         try:
@@ -46,6 +50,15 @@ with tempfile.TemporaryDirectory() as temp:
                         with urllib.request.urlopen(url) as response:
                             assert response.read() == path.read_bytes()
                 password = (deploy / "data/initial-login.txt").read_text().splitlines()[1]
+
+            for path in ("/", "/login", "/api/state", "/receipt-preview"):
+                try:
+                    urllib.request.urlopen(receipt_origin + path)
+                    raise AssertionError("Employee port exposed " + path)
+                except urllib.error.HTTPError as error:
+                    assert error.code == 404
+            with urllib.request.urlopen(receipt_origin + "/favicon.svg") as response:
+                assert response.read() == (root / ".output/public/favicon.svg").read_bytes()
 
             client = urllib.request.build_opener(urllib.request.HTTPCookieProcessor(http.cookiejar.CookieJar()))
             form = urllib.parse.urlencode({"username": "admin", "password": password}).encode()

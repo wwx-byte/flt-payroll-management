@@ -16,7 +16,15 @@ export interface Workspace {
     month: string,
     version: number,
     id: string,
-  ) => { status: string; confirmedAt?: string; receiptUrl?: string } | undefined
+  ) =>
+    | {
+        status: string
+        confirmedAt?: string
+        receiptUrl?: string
+        todoState?: string
+        todoError?: string
+      }
+    | undefined
   noticesReady: boolean
   noticesFailed: boolean
   refreshNotices: () => Promise<unknown>

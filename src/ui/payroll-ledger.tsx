@@ -258,7 +258,22 @@ export function SlipTable({
             money(row.gross),
             money(row.withheld),
             money(row.net),
-            <Badge key="status" status={row.status} />,
+            <div key="status">
+              <Badge status={row.status} />
+              {notice?.todoError && (
+                <div>
+                  <Tooltip title={notice.todoError}>
+                    <span
+                      role="status"
+                      tabIndex={0}
+                      aria-description={notice.todoError}
+                    >
+                      待办同步失败
+                    </span>
+                  </Tooltip>
+                </div>
+              )}
+            </div>,
             <div key="actions" className="table-row-actions">
               <Link
                 onClick={() =>
