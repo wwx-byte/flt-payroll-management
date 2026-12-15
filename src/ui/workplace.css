@@ -380,6 +380,17 @@ body[data-mode='login'] .panel {
     mask-image: linear-gradient(to right, transparent, black 20%);
   }
 }
+/* 分开声明，避免构建压缩时丢弃旧版 WebView 的视口单位。 */
+.receipt-page,
+.receipt-error,
+.signature-viewport {
+  --receipt-width: 100vw;
+  --receipt-height: 100vh;
+  @supports (height: 100dvh) and (width: 100dvw) {
+    --receipt-width: 100dvw;
+    --receipt-height: 100dvh;
+  }
+}
 body:has(.receipt-error) {
   min-height: 0;
   overflow: hidden;
@@ -389,7 +400,7 @@ body:has(.receipt-error) {
   display: grid;
   align-content: center;
   gap: 8px;
-  height: 100dvh;
+  height: var(--receipt-height);
   padding: 16px;
   text-align: center;
   overflow-wrap: anywhere;
@@ -405,7 +416,7 @@ body:has(.receipt-error) {
 .receipt-page {
   box-sizing: border-box;
   width: min(560px, calc(100% - 24px));
-  min-height: 100dvh;
+  min-height: var(--receipt-height);
   margin-inline: auto;
   padding-block: 24px;
 }
@@ -415,8 +426,8 @@ body:has(.receipt-error) {
 .signature-viewport {
   position: fixed;
   inset: 0;
-  width: 100dvw;
-  height: 100dvh;
+  width: var(--receipt-width);
+  height: var(--receipt-height);
   box-sizing: border-box;
   display: grid;
   grid-template-columns: minmax(0, 1fr);
@@ -441,8 +452,8 @@ body:has(.receipt-error) {
 @media (orientation: portrait) {
   .signature-viewport {
     inset: 0 auto auto 100%;
-    width: 100dvh;
-    height: 100dvw;
+    width: var(--receipt-height);
+    height: var(--receipt-width);
     transform-origin: top left;
     transform: rotate(90deg);
   }

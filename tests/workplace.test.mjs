@@ -1084,6 +1084,15 @@ test(
             },
       )
     })
+    // 模拟不识别动态视口单位的移动 WebView，保留同一属性的回退声明。
+    await page.route('**/*.css', async (route) => {
+      const response = await route.fetch()
+      const body = (await response.text()).replaceAll(
+        /100dv[wh]/g,
+        '100unknown',
+      )
+      await route.fulfill({ response, body })
+    })
     const response = await page.goto(url + '/receipt/' + id)
     assert.ok(
       (await response.text()).includes('<title>2026年10月-工资条</title>'),
@@ -1143,6 +1152,10 @@ test(
     await expect(submitSignature).toBeDisabled()
     const placeholder = signaturePad.getByText('请签名确认')
     await expect(placeholder).toBeVisible()
+    await page.evaluate(() => {
+      delete window.DOMPoint
+      delete Array.prototype.at
+    })
     const draw = async () => {
       const box = await signaturePad.getByLabel('手写签名区').boundingBox()
       await page.mouse.move(box.x + 20, box.y + 20)
@@ -1161,7 +1174,20 @@ test(
         )
       })
       .toBeTruthy()
-    await draw()
+    const touch = await page.context().newCDPSession(page)
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchStart',
+      touchPoints: [{ x: 120, y: 200 }],
+    })
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchMove',
+      touchPoints: [{ x: 180, y: 300 }],
+    })
+    await touch.send('Input.dispatchTouchEvent', {
+      type: 'touchEnd',
+      touchPoints: [],
+    })
+    await touch.detach()
     await expect(placeholder).toBeHidden()
     await expect(submitSignature).toBeEnabled()
     await page.setViewportSize({ width: 820, height: 390 })

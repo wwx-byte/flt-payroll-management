@@ -25,9 +25,11 @@ export function SignaturePad({
   const count = useRef(0)
   const [full, setFull] = useState(false)
   function point(e: PointerEvent<SVGSVGElement>): SignaturePoint {
-    const { x, y } = new DOMPoint(e.clientX, e.clientY).matrixTransform(
-      e.currentTarget.getScreenCTM()!.inverse(),
-    )
+    const svg = e.currentTarget
+    const cursor = svg.createSVGPoint()
+    cursor.x = e.clientX
+    cursor.y = e.clientY
+    const { x, y } = cursor.matrixTransform(svg.getScreenCTM()!.inverse())
     return [
       Math.round(Math.max(0, Math.min(1000, x))),
       Math.round(Math.max(0, Math.min(400, y))),
@@ -42,8 +44,8 @@ export function SignaturePad({
     const next = point(e)
     count.current++
     setStrokes((previous) => {
-      const stroke = previous.at(-1)!
-      const last = stroke.at(-1)!
+      const stroke = previous[previous.length - 1]!
+      const last = stroke[stroke.length - 1]!
       if (last[0] === next[0] && last[1] === next[1]) return previous
       return [...previous.slice(0, -1), [...stroke, next]]
     })
